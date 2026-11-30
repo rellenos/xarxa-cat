@@ -1370,7 +1370,10 @@ function onVisibilityChange() {
 function updateFooter() {
   let n = 0;
   for (let i = 0; i < visible.length; i++) n += isShown(i) ? 1 : 0;
-  $('#footer').innerHTML = `<span>${n.toLocaleString('ca')} de ${DATA.routes.length.toLocaleString('ca')} línies visibles${filtersActive() ? ' · <b>filtrat</b>' : ''}</span>
+  // the data is rebuilt twice a week: past 8 days something failed, say so
+  const age = Math.floor((Date.now() - new Date(DATA.generated).getTime()) / 864e5);
+  const stale = age > 8 ? ` · <span class="stale" title="Les dades s'actualitzen dos cops per setmana; aquesta vegada no s'ha pogut">dades de fa ${age} dies</span>` : '';
+  $('#footer').innerHTML = `<span>${n.toLocaleString('ca')} de ${DATA.routes.length.toLocaleString('ca')} línies visibles${filtersActive() ? ' · <b>filtrat</b>' : ''}${stale}</span>
     <button class="linklike" type="button">Info · eina no oficial</button>`;
   $('#footer button').addEventListener('click', () => { $('#search').value = ''; if (selected !== null || focusedStation) resetHighlight(); showTab('info'); });
 }

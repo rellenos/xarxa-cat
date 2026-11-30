@@ -369,3 +369,4 @@ img[src$="tram.svg"] { background: #008C7A; border-radius: 6px; padding: 3px; bo
 .tt-note { font-size: 11.5px; color: var(--muted); margin: 6px 0 0; line-height: 1.4; }
 .tt-none { font-weight: 600; margin: 4px 0; }
 .tt-old { font-size: 12px; background: #FFF8E1; border: 1px solid #FFE08A; border-radius: 8px; padding: 6px 9px; margin: 0 0 8px; color: #4a4232; }
+.sb-footer .stale { color: var(--accent); font-weight: 600; }

@@ -25,6 +25,21 @@ GitHub Actions*. `public/data/` no es versiona: el workflow el genera. Les dades
 llegeixen de `data/raw/` (per actualitzar-les: `npm run data -- --refresh` en local i commit). Les rutes per
 carretera d'OSRM es guarden a la cache d'Actions (llavor: `data/cache/osrm-routes.json`).
 
+### Actualització automàtica (Cloudflare Worker)
+
+El `schedule:` de GitHub Actions és "best effort" i en aquest repositori no s'ha executat mai. Per no dependre'n,
+`ops/cron-worker/` és un Worker de Cloudflare que dilluns i dijous a les 04:37 UTC llança el workflow amb
+`workflow_dispatch`. Per activar-lo:
+
+1. GitHub → Settings → Developer settings → *Fine-grained tokens* → token nou només per a `xarxa-cat`, amb
+   **Actions: Read and write** (i caducitat d'un any, per exemple).
+2. Cloudflare → Workers & Pages → *Create* → Worker `xarxa-cron` → enganxar `worker.js` → *Deploy*.
+3. Al Worker: *Settings → Variables and Secrets* → secret `GITHUB_TOKEN` amb el token;
+   *Settings → Trigger events* → *Cron* → `37 4 * * MON,THU`.
+
+(Amb wrangler: `cd ops/cron-worker && npx wrangler deploy && npx wrangler secret put GITHUB_TOKEN`.)
+Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N dies").
+
 ## Dades
 
 - Font principal: GTFS agregat de l'**ATM** "Autobusos i trens de Catalunya" (Punt d'Accés Nacional),

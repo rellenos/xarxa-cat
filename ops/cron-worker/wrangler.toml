@@ -1,0 +1,9 @@
+name = "xarxa-cron"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+# Monday and Thursday 04:37 UTC (day names: in Cloudflare cron 1 is Sunday)
+[triggers]
+crons = ["37 4 * * MON,THU"]
+
+# Secret, never in this file:  npx wrangler secret put GITHUB_TOKEN
