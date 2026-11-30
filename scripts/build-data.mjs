@@ -14,6 +14,7 @@ import { STATIONS_QUERY, buildStations } from './stations.mjs';
 import { RAIL_QUERY, buildRailGraph, routeByRail, insideRailBbox } from './railroute.mjs';
 import { markNewRoutes, addAnnounced } from './news.mjs';
 import { pickDays, makeCalendar, toMin, summarize, addDays } from './timetable.mjs';
+import { buildBikeShare } from './bike.mjs';
 import { POP_URL, POP_YEAR, BUS_RADIUS, RAIL_RADIUS, loadPopulationGrid, toUtm, pointIndex } from './coverage.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
@@ -1280,6 +1281,15 @@ async function main() {
 
   const places = await assignMunicipalities(out);
   const coverage = await writeCoverage(out, places);
+
+  // shared bikes (CityBikes): on failure keep the previous file, the layer is optional
+  try {
+    const insideCatalonia = (x, y) => MUNICIPALITIES.some((mu) => x >= mu.b[0] && x <= mu.b[2] && y >= mu.b[1] && y <= mu.b[3] && pointInMultiPolygon(x, y, mu.mp));
+    const bici = await buildBikeShare({ insideCatalonia, round, log });
+    fs.writeFileSync(path.join(OUT, 'bici.json'), JSON.stringify(bici));
+  } catch (e) {
+    log('bike share skipped:', e.message);
+  }
 
 
   const index = {

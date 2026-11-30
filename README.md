@@ -92,6 +92,12 @@ Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N di
   Resultat: nombre de sortides, primera i última, interval mitjà en hora punta (7–9.30 h) i de 9.30 a 20 h, i
   sortides per hora. A `index.json`, `pk` (minuts entre sortides en hora punta, feiner) alimenta el filtre *Freqüents*
   (≤ 15 min).
+- **Bicis compartides** (Capes → Transport, `scripts/bike.mjs`): posició de les estacions de Bicing, AMBici, Ganxeta
+  (Reus) i Girocleta (Girona) des de l'API de [CityBikes](https://api.citybik.es) a cada build → `public/data/bici.json`.
+  La disponibilitat (bicis, elèctriques, ancoratges) la demana el navegador a CityBikes en directe, només per als
+  sistemes que es veuen al mapa i com a molt cada 2 minuts. Dott (Tarragona) no s'inclou: són vehicles sense estació.
+- **Carrils bici**: de les tessel·les vectorials d'OpenFreeMap (OpenStreetMap): `class=path` + `subclass=cycleway` o
+  `bicycle=designated`. No cal baixar res; es veuen a partir del zoom 12.
 - **Nivell de servei** (Capes → Anàlisi): les línies es pinten i engruixen segons `pk` (minuts entre sortides en hora
   punta d'un dia feiner) i les freqüents es dibuixen a sobre; cada parada porta `sv`, els passos en dia feiner (sentit
   amb més servei) sumant totes les seves línies. Parada **freqüent** = 52+ passos de 7 a 20 h (4 per hora), que és la

@@ -97,6 +97,9 @@ const filtersActive = () => activeFilters.size > 0 || !!placeFilter;
 let selected = null; // route index
 let showZones = safeStorage('get', 'zones') === '1';
 let showCoverage = safeStorage('get', 'coverage') === '1';
+let showBikes = safeStorage('get', 'bikes') === '1';
+let showBikeLanes = safeStorage('get', 'bikelanes') === '1';
+const BIKE_COLORS = { none: '#9aa0a8', empty: '#d32f2f', few: '#f39c12', ok: '#1a9e48' };
 let showService = safeStorage('get', 'service') === '1';
 // Service level: weekday peak headway (pk, minutes) -> colour and width; stops by weekday passes (sv)
 const SERVICE_CLASSES = [
@@ -366,7 +369,7 @@ function renderLayersTab() {
     grid.append(opt);
   }
   box.append(h, grid);
-  box.append(renderLayersBox('Transport', ['stations', 'zones']));
+  box.append(renderLayersBox('Transport', ['stations', 'zones', 'bikes', 'bikelanes']));
   box.append(renderLayersBox('Territori', ['provincies', 'comarques', 'vegueries', 'amb']));
   if (DATA.coverage) box.append(renderLayersBox('Anàlisi', ['service', 'coverage', 'uncovered']));
   panel.append(box);
@@ -460,6 +463,7 @@ function renderInfoTab() {
       <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> — línies en projecte i estacions (ODbL)</li>
       <li><a href="https://www.icgc.cat" target="_blank" rel="noopener">ICGC</a> — límits municipals, vegueries; mapes topogràfic i satèl·lit</li>
       <li><a href="https://project-osrm.org" target="_blank" rel="noopener">OSRM</a> — traçats calculats per carretera</li>
+      <li><a href="https://citybik.es" target="_blank" rel="noopener">CityBikes</a> — estacions i disponibilitat de bicis compartides</li>
       <li><a href="https://www.idescat.cat/serveis/biblioteca/publicacions/b1701178" target="_blank" rel="noopener">Idescat</a> — població georeferenciada (cobertura)</li>
       <li><a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> — mapes base</li>
       <li>Logotips: Wikimedia Commons i webs dels operadors (marques dels seus titulars)</li>
@@ -477,6 +481,8 @@ const EXTRA_LAYERS = {
   vegueries: { label: 'Vegueries', note: '8 + Aran', layers: ['veg-fill', 'veg-border', 'veg-label'], get: () => showVegueries, set: (v) => { showVegueries = v; } },
   amb: { label: 'Àrea Metropolitana (AMB)', note: '36 municipis', layers: ['amb-fill', 'amb-band', 'amb-line', 'amb-label'], get: () => showAmb, set: (v) => { showAmb = v; } },
   service: { label: 'Nivell de servei', note: 'feiner, hora punta', layers: ['service-stops'], get: () => showService, set: (v) => { showService = v; applyServiceView(); } },
+  bikes: { label: 'Bicis compartides', note: 'Bicing, AMBici…', layers: ['bike-st'], get: () => showBikes, set: (v) => { showBikes = v; if (v) loadBikes(); } },
+  bikelanes: { label: 'Carrils bici', note: 'des del zoom 12', layers: ['bike-lanes'], get: () => showBikeLanes, set: (v) => { showBikeLanes = v; } },
   coverage: { label: 'Cobertura de transport', note: '% població', layers: ['cov-fill', 'cov-line'], get: () => showCoverage, set: (v) => { showCoverage = v; } },
   uncovered: { label: 'Població sense parada a prop', note: 'a més de 500 m', layers: ['uncov'], get: () => showUncovered, set: (v) => { showUncovered = v; } },
 };
@@ -587,6 +593,29 @@ function renderLayersBox(title, keys) {
       const sw = document.createElement('span');
       sw.className = 'veg-swatch svc';
       row.insertBefore(sw, row.querySelector('.name'));
+    } else if (key === 'bikes') {
+      legend = document.createElement('div');
+      legend.className = 'bike-legend';
+      legend.hidden = !def.get();
+      for (const [c, t] of [[BIKE_COLORS.ok, '3 o més bicis'], [BIKE_COLORS.few, '1–2'], [BIKE_COLORS.empty, 'cap'], [BIKE_COLORS.none, 'sense dades']]) {
+        const item = document.createElement('span');
+        const dot = document.createElement('i');
+        dot.style.background = c;
+        item.append(dot, t);
+        legend.append(item);
+      }
+      const note = document.createElement('p');
+      note.className = 'legend-note';
+      note.textContent = 'Disponibilitat en directe (CityBikes) de Bicing, AMBici, Ganxeta (Reus) i Girocleta (Girona). Apropa’t per veure les estacions; els carrils bici es veuen millor amagant les línies.';
+      legend.append(note);
+      box.append(legend);
+      const sw = document.createElement('span');
+      sw.className = 'bike-swatch';
+      row.insertBefore(sw, row.querySelector('.name'));
+    } else if (key === 'bikelanes') {
+      const sw = document.createElement('span');
+      sw.className = 'bikelane-swatch';
+      row.insertBefore(sw, row.querySelector('.name'));
     } else if (key === 'uncovered') {
       const sw = document.createElement('span');
       sw.className = 'uncov-swatch';
@@ -626,6 +655,75 @@ function applyServiceView() {
     map.setLayoutProperty(l, 'line-sort-key', showService ? ['-', 0, ['coalesce', ['get', 'pk'], 9999]] : undefined);
   }
   applyLineWidths(true);
+}
+
+// ---------- shared bikes (positions from data/bici.json, availability live from CityBikes) ----------
+let BIKE = null;
+const bikeLive = new Map(); // network id -> { t: fetched at, byId: Map(station id -> { f, e, eb, ts }) }
+const BIKE_TTL = 120e3;
+
+async function loadBikes() {
+  if (!BIKE) {
+    BIKE = await fetch(asset('data/bici.json')).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    if (!BIKE) return;
+    map.on('moveend', () => refreshBikes());
+    setInterval(() => { if (document.visibilityState === 'visible') refreshBikes(); }, 60e3);
+  }
+  setBikeData();
+  refreshBikes();
+}
+
+function setBikeData() {
+  const features = BIKE.stations.map(([k, id, n, x, y, slots], i) => {
+    const live = bikeLive.get(BIKE.networks[k].id)?.byId.get(id);
+    return { type: 'Feature', id: i, properties: { i, k, n, s: slots, ...(live ? { f: live.f, e: live.e, eb: live.eb } : {}) }, geometry: { type: 'Point', coordinates: [x, y] } };
+  });
+  map.getSource('bici')?.setData({ type: 'FeatureCollection', features });
+}
+
+let bikeBusy = false;
+async function refreshBikes() {
+  if (!showBikes || !BIKE || bikeBusy || map.getZoom() < 11) return;
+  const v = map.getBounds();
+  const due = BIKE.networks.filter((n) => n.b[0] <= v.getEast() && n.b[2] >= v.getWest() && n.b[1] <= v.getNorth() && n.b[3] >= v.getSouth()
+    && !(Date.now() - (bikeLive.get(n.id)?.t || 0) < BIKE_TTL));
+  if (!due.length) return;
+  bikeBusy = true;
+  await Promise.all(due.map(async (n) => {
+    try {
+      const r = await fetch(`https://api.citybik.es/v2/networks/${encodeURIComponent(n.id)}?fields=stations`);
+      if (!r.ok) return;
+      const st = (await r.json()).network?.stations || [];
+      bikeLive.set(n.id, { t: Date.now(), byId: new Map(st.map((x) => [x.id, { f: x.free_bikes ?? 0, e: x.empty_slots, eb: x.extra?.ebikes, ts: x.timestamp }])) });
+    } catch { /* offline or blocked: keep the grey dots */ }
+  }));
+  bikeBusy = false;
+  setBikeData();
+}
+
+function showBikePopup(f) {
+  popup?.remove();
+  const p = f.properties;
+  const [, id] = BIKE.stations[p.i];
+  const net = BIKE.networks[p.k];
+  const live = bikeLive.get(net.id)?.byId.get(id);
+  const div = document.createElement('div');
+  div.className = 'pop';
+  const title = document.createElement('strong');
+  title.textContent = p.n;
+  div.append(title);
+  const line = (text) => { const d = document.createElement('div'); d.className = 'pop-zone'; d.textContent = text; div.append(d); };
+  line(`${net.name} · ${net.city}`);
+  if (live) {
+    line(live.eb ? `${live.f} bicis (${live.eb} elèctriques)` : `${live.f} bicis`);
+    if (live.e !== null && live.e !== undefined) line(`${live.e} ancoratges lliures`);
+    // CityBikes sends "…+00:00Z": drop the extra Z so the date parses
+    const mins = Math.round((Date.now() - new Date(String(live.ts).replace(/([+-]\d\d:\d\d)Z$/, '$1')).getTime()) / 60e3);
+    if (Number.isFinite(mins)) line(mins <= 1 ? 'Dades d’ara mateix' : `Dades de fa ${mins} min`);
+  } else {
+    line(p.s ? `${p.s} ancoratges · sense dades en directe` : 'Sense dades en directe');
+  }
+  popup = new maplibregl.Popup({ maxWidth: '280px', offset: 8 }).setLngLat(f.geometry.coordinates).setDOMContent(div).addTo(map);
 }
 
 function applyExtraLayersVisibility() {
@@ -1730,9 +1828,9 @@ function showStopPopup(si) {
 }
 
 // ---------- base map switching ----------
-const OUR_SOURCES = new Set(['lines', 'stops', 'catalunya', 'zones', 'amb', 'stations', 'vegueries', 'comarques', 'provincies', 'cobertura']);
+const OUR_SOURCES = new Set(['lines', 'stops', 'catalunya', 'zones', 'amb', 'stations', 'vegueries', 'comarques', 'provincies', 'cobertura', 'bici', 'bike-tiles']);
 // our layers that go under the base map's labels; the rest stay on top
-const BELOW_LABELS = new Set(['cov-fill', 'cov-line', 'uncov', 'prov-fill', 'prov-border', 'veg-fill', 'veg-border', 'com-fill', 'com-border', 'cat-mask', 'cat-border-halo', 'cat-border', 'zones-fill', 'zones-line', 'amb-fill', 'amb-band', 'amb-line', 'lines-bus', 'lines-approx',
+const BELOW_LABELS = new Set(['bike-lanes', 'cov-fill', 'cov-line', 'uncov', 'prov-fill', 'prov-border', 'veg-fill', 'veg-border', 'com-fill', 'com-border', 'cat-mask', 'cat-border-halo', 'cat-border', 'zones-fill', 'zones-line', 'amb-fill', 'amb-band', 'amb-line', 'lines-bus', 'lines-approx',
   'lines-tram', 'lines-rail-casing', 'lines-rail', 'planned-casing', 'planned-c', 'planned-p']);
 
 function setBasemap(key) {
@@ -1814,6 +1912,9 @@ function addLayers() {
   map.addSource('provincies', { type: 'geojson', data: asset('data/provincies.geojson') });
   map.addSource('stations', { type: 'geojson', data: asset('data/stations.geojson') });
   if (DATA.coverage) map.addSource('cobertura', { type: 'geojson', data: asset('data/cobertura.geojson') });
+  // bike lanes from the OpenFreeMap vector tiles (OpenStreetMap): loaded only while the layer is visible
+  map.addSource('bike-tiles', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
+  map.addSource('bici', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
   addStationIcons(map);
 
   // Outside Catalonia: greyed out; border: dark red line with a white halo (all below transit lines)
@@ -1910,6 +2011,23 @@ function addLayers() {
       },
     }, firstSymbol);
   }
+  map.addLayer({
+    id: 'bike-lanes', type: 'line', source: 'bike-tiles', 'source-layer': 'transportation', minzoom: 12,
+    filter: ['any', ['all', ['==', ['get', 'class'], 'path'], ['==', ['get', 'subclass'], 'cycleway']], ['==', ['get', 'bicycle'], 'designated']],
+    layout: { visibility: showBikeLanes ? 'visible' : 'none', 'line-join': 'round', 'line-cap': 'round' },
+    // dashed, so they don't read as one more green bus line
+    paint: { 'line-color': '#1a9e48', 'line-opacity': 0.9, 'line-dasharray': [1.6, 1], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.2, 15, 2.5, 18, 5] },
+  }, firstSymbol);
+  map.addLayer({
+    id: 'bike-st', type: 'circle', source: 'bici', minzoom: 11,
+    layout: { visibility: showBikes ? 'visible' : 'none' },
+    paint: {
+      'circle-color': ['case', ['!', ['has', 'f']], BIKE_COLORS.none, ['==', ['get', 'f'], 0], BIKE_COLORS.empty, ['<', ['get', 'f'], 3], BIKE_COLORS.few, BIKE_COLORS.ok],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 11, 2.5, 14, 5, 17, 8],
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 15, 1.5],
+    },
+  });
   map.addLayer({
     id: 'service-stops', type: 'circle', source: 'stops', minzoom: 10, filter: NONE,
     layout: { visibility: showService ? 'visible' : 'none', 'circle-sort-key': ['coalesce', ['get', 'sv'], 0] },
@@ -2107,6 +2225,8 @@ function addLayers() {
   map.on('click', (e) => {
     const pad = 6;
     const box = [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]];
+    const bikeHit = showBikes && map.queryRenderedFeatures(box, { layers: ['bike-st'] })[0];
+    if (bikeHit) return showBikePopup(bikeHit);
     const stationHit = showStations && map.queryRenderedFeatures(box, { layers: ['stations-0', 'stations-1', 'stations-2'] })[0];
     if (stationHit) return stationFocus ? focusStation(stationHit) : showStationPopup(stationHit);
     const stopHits = map.queryRenderedFeatures(box, { layers: ['sel-stops', 'stops'] });
@@ -2160,7 +2280,7 @@ function addLayers() {
       .setDOMContent(routeListHTML(ids, `${ids.length} línies`))
       .addTo(map);
   });
-  for (const l of [...lineLayers, 'stops', 'sel-stops', 'stations-0', 'stations-1', 'stations-2']) {
+  for (const l of [...lineLayers, 'stops', 'sel-stops', 'stations-0', 'stations-1', 'stations-2', 'bike-st']) {
     map.on('mouseenter', l, () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', l, () => { map.getCanvas().style.cursor = ''; });
   }
@@ -2223,6 +2343,8 @@ async function init() {
   map.moveLayer('service-stops', 'stop-labels'); // above the lines and the plain stop dots, below the names
   applyBasemapTweaks();
   if (showService) applyServiceView();
+  map.moveLayer('bike-st', 'stop-labels');
+  if (showBikes) loadBikes();
 
   panel.addEventListener('scroll', () => {
     if (selected === null && !$('#search').value) safeStorage('set', `scroll:${currentTab}`, String(panel.scrollTop));
