@@ -951,18 +951,20 @@ async function writeCoverage(out, places) {
   // stops of lines actually running (no planned / announced / not-yet-started lines)
   const live = (ri) => out.routes[ri].m !== 'plan' && !out.routes[ri].ns;
   const isRail = (ri) => GROUPS[out.routes[ri].g].category === 'rail';
-  const busPts = [], railPts = [];
+  const busPts = [], railPts = [], freqPts = [];
   for (const s of out.stops) {
     if (!s.r.some(live)) continue;
     const p = toUtm(s.x, s.y);
     busPts.push(p);
+    if (s.fq) freqPts.push(p);
     if (s.r.some((ri) => live(ri) && isRail(ri))) railPts.push(p);
   }
   const nearStop = pointIndex(busPts, BUS_RADIUS);
   const nearRail = pointIndex(railPts, RAIL_RADIUS);
+  const nearFreq = pointIndex(freqPts, BUS_RADIUS);
 
   const M = MUNICIPALITIES;
-  const acc = M.map(() => ({ p: 0, b: 0, r: 0 }));
+  const acc = M.map(() => ({ p: 0, b: 0, r: 0, q: 0 }));
   const uncovered = [];
   let lastM = -1;
   for (const c of cells) {
@@ -976,6 +978,7 @@ async function writeCoverage(out, places) {
     if (nearStop(c.x, c.y, BUS_RADIUS)) a.b += c.pop;
     else if (!c.suppressed) uncovered.push([round(c.lon), round(c.lat), c.pop]);
     if (nearRail(c.x, c.y, RAIL_RADIUS)) a.r += c.pop;
+    if (nearFreq(c.x, c.y, BUS_RADIUS)) a.q += c.pop;
   }
 
   const stopsPerMuni = new Array(M.length).fill(0);
@@ -984,13 +987,13 @@ async function writeCoverage(out, places) {
   const features = [];
   M.forEach((m, i) => {
     const a = acc[i];
-    Object.assign(places.munis[i], { p: a.p, cb: pct(a.b, a.p), cr: pct(a.r, a.p), sc: stopsPerMuni[i] });
+    Object.assign(places.munis[i], { p: a.p, cb: pct(a.b, a.p), cr: pct(a.r, a.p), cq: pct(a.q, a.p), sc: stopsPerMuni[i] });
     const geom = m.mp
       .map((poly) => poly.map((ring) => simplify(ring, 0.0004).map(([x, y]) => [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4])))
       .filter((poly) => poly[0].length >= 4);
     features.push({
       type: 'Feature',
-      properties: { k: 'm', i, n: m.name, p: a.p, b: pct(a.b, a.p), r: pct(a.r, a.p), s: stopsPerMuni[i] },
+      properties: { k: 'm', i, n: m.name, p: a.p, b: pct(a.b, a.p), r: pct(a.r, a.p), q: pct(a.q, a.p), s: stopsPerMuni[i] },
       geometry: { type: 'MultiPolygon', coordinates: geom },
     });
   });
@@ -998,11 +1001,11 @@ async function writeCoverage(out, places) {
   for (const [x, y, p] of uncovered) features.push({ type: 'Feature', properties: { k: 'u', p }, geometry: { type: 'Point', coordinates: [x, y] } });
   fs.writeFileSync(path.join(OUT, 'cobertura.geojson'), JSON.stringify({ type: 'FeatureCollection', features }));
 
-  const tot = acc.reduce((t, a) => ({ p: t.p + a.p, b: t.b + a.b, r: t.r + a.r }), { p: 0, b: 0, r: 0 });
+  const tot = acc.reduce((t, a) => ({ p: t.p + a.p, b: t.b + a.b, r: t.r + a.r, q: t.q + a.q }), { p: 0, b: 0, r: 0, q: 0 });
   const noStop = M.map((_, i) => i).filter((i) => !stopsPerMuni[i]);
   const summary = {
     year: POP_YEAR, busRadius: BUS_RADIUS, railRadius: RAIL_RADIUS,
-    pop: tot.p, bus: pct(tot.b, tot.p), rail: pct(tot.r, tot.p),
+    pop: tot.p, bus: pct(tot.b, tot.p), rail: pct(tot.r, tot.p), freq: pct(tot.q, tot.p),
     noStopMunis: noStop.length, noStopPop: noStop.reduce((s, i) => s + acc[i].p, 0),
     uncoveredPop: tot.p - tot.b,
   };
@@ -1238,9 +1241,6 @@ async function main() {
   await writeDivision('comarques.geojson', (m) => m.ccode, (m) => m.comarca);
   await writeDivision('provincies.geojson', (m) => m.pcode, (m) => m.provincia);
   await writeStations(out);
-  const places = await assignMunicipalities(out);
-  const coverage = await writeCoverage(out, places);
-
   // timetables go to their own file (loaded when a line is opened); the index keeps the weekday peak headway
   const timetables = out.routes.map((r) => {
     const tt = r.tt || null;
@@ -1255,6 +1255,30 @@ async function main() {
   fs.writeFileSync(path.join(OUT, 'horaris.json'), JSON.stringify({ days: DAYS, lines: timetables }));
   log('horaris.json', (fs.statSync(path.join(OUT, 'horaris.json')).size / 1e6).toFixed(2), 'MB, days', JSON.stringify(DAYS));
 
+  // Service level. Line: weekday peak headway and departures on its map feature. Stop: weekday passes in the
+  // busiest direction of every line that stops there; "frequent" = 52+ of them between 7 and 20 h (4 an hour).
+  out.routes.forEach((r, i) => {
+    const f = timetables[i]?.f;
+    const p = out.features[i]?.properties;
+    if (f && p) { if (r.pk) p.pk = r.pk; p.nf = f.m; }
+  });
+  for (const st of out.stops) {
+    let pass = 0, day = 0;
+    for (const ri of st.r) {
+      const f = timetables[ri]?.f;
+      if (!f) continue;
+      pass += f.m;
+      for (let h = 7; h < 20; h++) day += f.h[h];
+    }
+    st.sv = pass;
+    st.fq = day >= 52;
+  }
+  log('service: frequent stops', out.stops.filter((st) => st.fq).length, 'of', out.stops.length);
+
+  const places = await assignMunicipalities(out);
+  const coverage = await writeCoverage(out, places);
+
+
   const index = {
     generated: new Date().toISOString(),
     days: DAYS,
@@ -1263,7 +1287,7 @@ async function main() {
     places,
     coverage,
     routes: out.routes,
-    stops: out.stops.map((s) => ({ n: s.n, x: s.x, y: s.y, r: s.r, ...(s.z ? { z: s.z } : {}) })),
+    stops: out.stops.map((s) => ({ n: s.n, x: s.x, y: s.y, r: s.r, ...(s.z ? { z: s.z } : {}), ...(s.sv ? { sv: s.sv } : {}) })),
   };
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(index));
   fs.writeFileSync(path.join(OUT, 'lines.geojson'), JSON.stringify({ type: 'FeatureCollection', features: out.features }));
@@ -1272,7 +1296,7 @@ async function main() {
     features: out.stops.map((s, i) => ({
       type: 'Feature',
       id: i,
-      properties: { i, n: s.n, k: Math.min(...s.r.map((ri) => GROUPS[out.routes[ri].g].rank)) },
+      properties: { i, n: s.n, k: Math.min(...s.r.map((ri) => GROUPS[out.routes[ri].g].rank)), ...(s.sv ? { sv: s.sv } : {}) },
       geometry: { type: 'Point', coordinates: [s.x, s.y] },
     })),
   };

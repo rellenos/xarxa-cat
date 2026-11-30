@@ -370,3 +370,11 @@ img[src$="tram.svg"] { background: #008C7A; border-radius: 6px; padding: 3px; bo
 .tt-none { font-weight: 600; margin: 4px 0; }
 .tt-old { font-size: 12px; background: #FFF8E1; border: 1px solid #FFE08A; border-radius: 8px; padding: 6px 9px; margin: 0 0 8px; color: #4a4232; }
 .sb-footer .stale { color: var(--accent); font-weight: 600; }
+
+/* ---------- service level legend ---------- */
+.veg-swatch.svc { width: 16px; background: linear-gradient(90deg, #2d0b59, #c2306b, #f4a742, #a39d9a); }
+.svc-legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 4px 10px; padding: 4px 0 4px 24px; font-size: 12px; color: #3a3f47; }
+.svc-legend[hidden] { display: none; }
+.svc-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.svc-legend i { width: 20px; border-radius: 2px; flex: none; }
+.svc-legend .legend-note { grid-column: 1 / -1; margin: 2px 0 0; }

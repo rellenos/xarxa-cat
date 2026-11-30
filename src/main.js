@@ -44,7 +44,11 @@ function applyLineWidths(force = false) {
   if (!force && Math.abs(f - appliedFactor) < 0.02) return;
   appliedFactor = f;
   for (const [layer, stops] of Object.entries(LINE_WIDTHS)) {
-    if (map.getLayer(layer)) map.setPaintProperty(layer, 'line-width', widthExpr(stops, f));
+    if (!map.getLayer(layer)) continue;
+    const svc = showService && (SERVICE_LAYERS.includes(layer) || layer === 'lines-rail-casing');
+    map.setPaintProperty(layer, 'line-width', svc
+      ? ['interpolate', ['exponential', 1.4], ['zoom'], ...[7, 10, 13, 16, 18].flatMap((z, k) => [z, ['*', stops[k] * f, SERVICE_FACTOR]])]
+      : widthExpr(stops, f));
   }
 }
 
@@ -93,8 +97,30 @@ const filtersActive = () => activeFilters.size > 0 || !!placeFilter;
 let selected = null; // route index
 let showZones = safeStorage('get', 'zones') === '1';
 let showCoverage = safeStorage('get', 'coverage') === '1';
+let showService = safeStorage('get', 'service') === '1';
+// Service level: weekday peak headway (pk, minutes) -> colour and width; stops by weekday passes (sv)
+const SERVICE_CLASSES = [
+  { max: 5, color: '#2d0b59', w: 2.2, label: 'cada ≤5 min' },
+  { max: 10, color: '#7a1c8c', w: 1.8, label: '≤10 min' },
+  { max: 15, color: '#c2306b', w: 1.5, label: '≤15 min' },
+  { max: 30, color: '#ef6a3a', w: 1.15, label: '≤30 min' },
+  { max: 60, color: '#f4a742', w: 0.9, label: '≤1 h' },
+  { max: 9998, color: '#a39d9a', w: 0.7, label: 'més d’1 h' },
+];
+const SERVICE_NONE = '#cfd3d8';
+const serviceStep = (pick) => {
+  const e = ['step', ['coalesce', ['get', 'pk'], 9999], pick(SERVICE_CLASSES[0])];
+  for (let k = 1; k < SERVICE_CLASSES.length; k++) e.push(SERVICE_CLASSES[k - 1].max + 1, pick(SERVICE_CLASSES[k]));
+  e.push(9999, pick({ color: SERVICE_NONE, w: 0.5 }));
+  return e;
+};
+const SERVICE_COLOR = serviceStep((c) => c.color);
+const SERVICE_FACTOR = serviceStep((c) => c.w);
+const SERVICE_LAYERS = ['lines-bus', 'lines-approx', 'lines-tram', 'lines-rail'];
+// passes per weekday in the busiest direction at a stop: 200 ≈ every 5 min over the day
+const STOP_SERVICE = [[200, '#2d0b59'], [100, '#7a1c8c'], [52, '#c2306b'], [26, '#ef6a3a'], [13, '#f4a742'], [1, '#a39d9a']];
 let showUncovered = safeStorage('get', 'uncovered') === '1';
-let coverageMetric = safeStorage('get', 'coverageMetric') === 'r' ? 'r' : 'b'; // b: any stop ≤500 m, r: rail ≤1 km
+let coverageMetric = ['r', 'q'].includes(safeStorage('get', 'coverageMetric')) ? safeStorage('get', 'coverageMetric') : 'b'; // b: any stop ≤500 m, q: frequent stop ≤500 m, r: rail ≤1 km
 // share of population covered -> colour (red = poorly served, green = well served)
 const COVERAGE_STOPS = [[0, '#c62828'], [50, '#ef6c00'], [75, '#fbc02d'], [90, '#c0ca33'], [97, '#7cb342'], [100, '#2e7d32']];
 const coverageColor = (metric) => ['interpolate', ['linear'], ['get', metric], ...COVERAGE_STOPS.flat()];
@@ -342,7 +368,7 @@ function renderLayersTab() {
   box.append(h, grid);
   box.append(renderLayersBox('Transport', ['stations', 'zones']));
   box.append(renderLayersBox('Territori', ['provincies', 'comarques', 'vegueries', 'amb']));
-  if (DATA.coverage) box.append(renderLayersBox('Anàlisi', ['coverage', 'uncovered']));
+  if (DATA.coverage) box.append(renderLayersBox('Anàlisi', ['service', 'coverage', 'uncovered']));
   panel.append(box);
 }
 
@@ -386,6 +412,7 @@ function coverageSummaryHTML() {
     <h3 class="section-title">Cobertura</h3>
     <div class="stats">
       <div><b>${pc(c.bus)} %</b><span>de la població viu a ≤500 m d'una parada</span></div>
+      ${c.freq !== undefined ? `<div><b>${pc(c.freq)} %</b><span>a ≤500 m d'una parada freqüent (4+ pas/hora)</span></div>` : ''}
       <div><b>${pc(c.rail)} %</b><span>a ≤1 km de tren, metro o tram</span></div>
       <div><b>${fmt(c.uncoveredPop)}</b><span>persones sense parada a ≤500 m</span></div>
       <div><b>${fmt(c.noStopMunis)}</b><span>municipis sense cap parada (${fmt(c.noStopPop)} hab.)</span></div>
@@ -449,6 +476,7 @@ const EXTRA_LAYERS = {
   comarques: { label: 'Comarques', note: '43', layers: ['com-fill', 'com-border', 'com-label'], get: () => showComarques, set: (v) => { showComarques = v; } },
   vegueries: { label: 'Vegueries', note: '8 + Aran', layers: ['veg-fill', 'veg-border', 'veg-label'], get: () => showVegueries, set: (v) => { showVegueries = v; } },
   amb: { label: 'Àrea Metropolitana (AMB)', note: '36 municipis', layers: ['amb-fill', 'amb-band', 'amb-line', 'amb-label'], get: () => showAmb, set: (v) => { showAmb = v; } },
+  service: { label: 'Nivell de servei', note: 'feiner, hora punta', layers: ['service-stops'], get: () => showService, set: (v) => { showService = v; applyServiceView(); } },
   coverage: { label: 'Cobertura de transport', note: '% població', layers: ['cov-fill', 'cov-line'], get: () => showCoverage, set: (v) => { showCoverage = v; } },
   uncovered: { label: 'Població sense parada a prop', note: 'a més de 500 m', layers: ['uncov'], get: () => showUncovered, set: (v) => { showUncovered = v; } },
 };
@@ -512,7 +540,7 @@ function renderLayersBox(title, keys) {
       legend.hidden = !def.get();
       const radios = document.createElement('div');
       radios.className = 'cov-metric';
-      for (const [m, text] of [['b', 'Parada a ≤500 m'], ['r', 'Tren, metro o tram a ≤1 km']]) {
+      for (const [m, text] of [['b', 'Parada a ≤500 m'], ['q', 'Parada freqüent (4+ pas/hora) a ≤500 m'], ['r', 'Tren, metro o tram a ≤1 km']]) {
         const l = document.createElement('label');
         l.innerHTML = '<input type="radio" name="cov-metric"><span></span>';
         l.querySelector('span').textContent = text;
@@ -538,6 +566,26 @@ function renderLayersBox(title, keys) {
       box.append(legend);
       const sw = document.createElement('span');
       sw.className = 'veg-swatch cov';
+      row.insertBefore(sw, row.querySelector('.name'));
+    } else if (key === 'service') {
+      legend = document.createElement('div');
+      legend.className = 'svc-legend';
+      legend.hidden = !def.get();
+      for (const c of [...SERVICE_CLASSES, { color: SERVICE_NONE, w: 0.5, label: 'sense horari' }]) {
+        const item = document.createElement('span');
+        const sw = document.createElement('i');
+        sw.style.background = c.color;
+        sw.style.height = `${Math.max(2, c.w * 3)}px`;
+        item.append(sw, c.label);
+        legend.append(item);
+      }
+      const note = document.createElement('p');
+      note.className = 'legend-note';
+      note.textContent = 'Color i gruix segons cada quant passa la línia en hora punta d’un dia feiner. Les parades (de prop) segons quants busos o trens hi passen al dia.';
+      legend.append(note);
+      box.append(legend);
+      const sw = document.createElement('span');
+      sw.className = 'veg-swatch svc';
       row.insertBefore(sw, row.querySelector('.name'));
     } else if (key === 'uncovered') {
       const sw = document.createElement('span');
@@ -568,6 +616,16 @@ function renderLayersBox(title, keys) {
     });
   }
   return box;
+}
+
+// Service view: lines coloured and widened by frequency, frequent ones drawn on top; off restores line colours
+function applyServiceView() {
+  if (!map?.getLayer('lines-bus')) return;
+  for (const l of SERVICE_LAYERS) {
+    map.setPaintProperty(l, 'line-color', showService ? SERVICE_COLOR : ['get', 'c']);
+    map.setLayoutProperty(l, 'line-sort-key', showService ? ['-', 0, ['coalesce', ['get', 'pk'], 9999]] : undefined);
+  }
+  applyLineWidths(true);
 }
 
 function applyExtraLayersVisibility() {
@@ -1356,6 +1414,7 @@ function applyMapFilters() {
   const stopIds = [];
   DATA.stops.forEach((s, i) => { if (s.r.some(isShown)) stopIds.push(i); });
   map.setFilter('stops', matchFilter('i', stopIds));
+  if (map.getLayer('service-stops')) map.setFilter('service-stops', matchFilter('i', stopIds));
   map.setFilter('stop-labels', ['all', matchFilter('i', stopIds), ['<=', ['get', 'k'], 1]]);
 }
 
@@ -1633,6 +1692,7 @@ function showCoveragePopup(covf, uf, lngLat) {
     const chip = (v) => `<span class="cov-chip" style="--cc:${COVERAGE_STOPS.find(([t]) => v <= t)?.[1] || '#2e7d32'}">${String(v).replace('.', ',')} %</span>`;
     line(`${fmt(m.p)} habitants (${DATA.coverage.year})`);
     line(`${chip(m.cb)} a ≤500 m d'una parada`);
+    if (m.cq !== undefined) line(`${chip(m.cq)} a ≤500 m d'una parada freqüent`);
     line(`${chip(m.cr)} a ≤1 km de tren, metro o tram`);
     line(m.sc ? `${fmt(m.sc)} parades amb servei` : '<b>Cap parada de transport públic</b>');
     if (m.sc) {
@@ -1651,6 +1711,12 @@ function showStopPopup(si) {
   popup?.remove();
   const ids = s.r.filter(isShown);
   const content = routeListHTML(ids.length ? ids : [...s.r], s.n);
+  if (s.sv) {
+    const sv = document.createElement('div');
+    sv.className = 'pop-zone';
+    sv.textContent = `≈${s.sv.toLocaleString('ca')} passos en dia feiner (sentit amb més servei)`;
+    content.querySelector('strong')?.after(sv);
+  }
   if (s.z) {
     const z = document.createElement('div');
     z.className = 'pop-zone';
@@ -1844,6 +1910,16 @@ function addLayers() {
       },
     }, firstSymbol);
   }
+  map.addLayer({
+    id: 'service-stops', type: 'circle', source: 'stops', minzoom: 10, filter: NONE,
+    layout: { visibility: showService ? 'visible' : 'none', 'circle-sort-key': ['coalesce', ['get', 'sv'], 0] },
+    paint: {
+      'circle-color': ['step', ['coalesce', ['get', 'sv'], 0], 'rgba(0,0,0,0)', ...STOP_SERVICE.slice().reverse().flatMap(([v, c]) => [v, c])],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, ['step', ['coalesce', ['get', 'sv'], 0], 0, 1, 1.5, 52, 2.5, 200, 3.5], 15, ['step', ['coalesce', ['get', 'sv'], 0], 0, 1, 4, 52, 6, 200, 8]],
+      'circle-stroke-color': '#ffffff',
+      'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 15, 1.5],
+    },
+  });
   const avis = showAmb ? 'visible' : 'none';
   map.addLayer({
     id: 'amb-fill', type: 'fill', source: 'amb', filter: ['==', ['get', 'k'], 'm'],
@@ -2144,7 +2220,9 @@ async function init() {
   showDisclaimerNotice();
   appliedFactor = widthFactor();
   addLayers();
+  map.moveLayer('service-stops', 'stop-labels'); // above the lines and the plain stop dots, below the names
   applyBasemapTweaks();
+  if (showService) applyServiceView();
 
   panel.addEventListener('scroll', () => {
     if (selected === null && !$('#search').value) safeStorage('set', `scroll:${currentTab}`, String(panel.scrollTop));

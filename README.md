@@ -92,6 +92,10 @@ Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N di
   Resultat: nombre de sortides, primera i última, interval mitjà en hora punta (7–9.30 h) i de 9.30 a 20 h, i
   sortides per hora. A `index.json`, `pk` (minuts entre sortides en hora punta, feiner) alimenta el filtre *Freqüents*
   (≤ 15 min).
+- **Nivell de servei** (Capes → Anàlisi): les línies es pinten i engruixen segons `pk` (minuts entre sortides en hora
+  punta d'un dia feiner) i les freqüents es dibuixen a sobre; cada parada porta `sv`, els passos en dia feiner (sentit
+  amb més servei) sumant totes les seves línies. Parada **freqüent** = 52+ passos de 7 a 20 h (4 per hora), que és la
+  que fa servir la cobertura «parada freqüent a ≤500 m» (71,3 % de la població).
 - **Cobertura** (Capes → Anàlisi, `scripts/coverage.mjs`): població georeferenciada de l'Idescat (Cens 2025, graella
   de 62,5–250 m en UTM 31N; quadrícules < 17 persones amagades → es compten com 8) creuada amb les parades de les línies
   en servei. Per municipi: % de població a ≤500 m d'una parada i a ≤1 km de tren / metro / tram, i punts de població
