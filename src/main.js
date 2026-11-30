@@ -295,6 +295,8 @@ const passCount = (node) => node.all.reduce((a, i) => a + passes[i], 0);
 // ---------- sidebar rendering ----------
 // Tabs: Xarxes (network tree) · Capes (base map + overlays) · Info (legend + sources)
 function setTabBar(active) {
+  const tm = $('#tree-menu-btn');
+  if (tm) tm.hidden = active !== 'xarxes';
   document.querySelectorAll('.tab').forEach((t) => {
     const on = t.dataset.tab === active;
     t.classList.toggle('active', on);
@@ -322,7 +324,7 @@ function renderTree() {
   setTabBar('xarxes');
   panel.replaceChildren();
   const frag = document.createDocumentFragment();
-  frag.append(renderTreeToolbar(), renderFilterBox());
+  frag.append(renderFilterBox());
   const cats = tree.filter((cat) => passCount(cat));
   for (const cat of cats) frag.append(renderNode(cat, 0));
   if (!cats.length) {
@@ -336,20 +338,11 @@ function renderTree() {
   panel.scrollTop = Number(safeStorage('get', 'scroll:xarxes') || 0);
 }
 
-function renderTreeToolbar() {
-  const bar = document.createElement('div');
-  bar.className = 'toolbar';
-  const btn = (label, title, fn) => {
-    const b = document.createElement('button');
-    b.className = 'tool';
-    b.textContent = label;
-    b.title = title;
-    b.addEventListener('click', fn);
-    bar.append(b);
-  };
-  btn('Mostra-ho tot', 'Mostra totes les línies', () => { visible.fill(1); onVisibilityChange(); });
-  btn('Amaga-ho tot', 'Amaga totes les línies', () => { visible.fill(0); onVisibilityChange(); });
-  btn('Plega', 'Plega totes les xarxes', () => {
+// «⋯» menu next to the tabs (Xarxes only): show all, hide all, fold the tree
+const TREE_ACTIONS = [
+  ['Mostra totes les línies', () => { visible.fill(1); onVisibilityChange(); }],
+  ['Amaga totes les línies', () => { visible.fill(0); onVisibilityChange(); }],
+  ['Plega totes les xarxes', () => {
     expanded.clear();
     safeStorage('set', 'expanded', '[]');
     safeStorage('set', 'scroll:xarxes', '0');
@@ -357,8 +350,27 @@ function renderTreeToolbar() {
       n.classList.remove('open');
       n.querySelector(':scope > .row .row-label')?.setAttribute('aria-expanded', 'false');
     });
+  }],
+];
+
+function setupTreeMenu() {
+  const btn = $('#tree-menu-btn'), menu = $('#tree-menu');
+  for (const [label, fn] of TREE_ACTIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.textContent = label;
+    b.addEventListener('click', () => { close(); fn(); });
+    menu.append(b);
+  }
+  const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+    btn.setAttribute('aria-expanded', String(!menu.hidden));
   });
-  return bar;
+  document.addEventListener('click', (e) => { if (!menu.contains(e.target)) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }
 
 // ---------- Capes tab ----------
@@ -871,20 +883,52 @@ function searchPlaces(q, limit = 8) {
 }
 
 function renderFilterBox() {
-  const box = document.createElement('details');
+  // One compact row: «Filtres» button + the active filters as removable pills. The full panel opens below it.
+  const box = document.createElement('div');
   box.className = 'filters';
-  box.open = safeStorage('get', 'filtersOpen') !== '0' || filtersActive();
-  box.addEventListener('toggle', () => safeStorage('set', 'filtersOpen', box.open ? '1' : '0'));
-  const sum = document.createElement('summary');
-  sum.innerHTML = '<span>Filtres</span>';
-  if (filtersActive()) {
-    const n = passes.reduce((a, b) => a + b, 0);
+  let open = safeStorage('get', 'filtersOpen') === '1';
+  const bar = document.createElement('div');
+  bar.className = 'fbar';
+  const nActive = activeFilters.size + (placeFilter ? 1 : 0);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'fbtn';
+  btn.setAttribute('aria-expanded', String(open));
+  btn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span>Filtres</span>${nActive ? `<span class="fcount">${nActive}</span>` : ''}<svg class="fchev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+  bar.append(btn);
+  const pill = (label, onRemove, icon = '') => {
+    const p = document.createElement('span');
+    p.className = 'fpill';
+    p.innerHTML = `${icon}<span></span><button type="button" aria-label="Treu el filtre"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
+    p.querySelector('span').textContent = label;
+    p.querySelector('button').addEventListener('click', onRemove);
+    bar.append(p);
+  };
+  for (const f of [...SERVICE_FILTERS, FREQ_FILTER, WC_FILTER]) {
+    if (activeFilters.has(f.key)) pill(f.label, () => { activeFilters.delete(f.key); onFiltersChange(); });
+  }
+  if (placeFilter) pill(placeName(placeFilter), () => setPlace(null), FILTER_ICONS.place);
+  if (nActive) {
     const tag = document.createElement('span');
     tag.className = 'filters-on';
-    tag.textContent = `${n.toLocaleString('ca')} línies`;
-    sum.append(tag);
+    tag.textContent = `${passes.reduce((a, b) => a + b, 0).toLocaleString('ca')} línies`;
+    bar.append(tag);
+  } else {
+    const hint = document.createElement('span');
+    hint.className = 'fhint';
+    hint.textContent = 'nocturns, freqüents, lloc…';
+    bar.append(hint);
   }
-  box.append(sum);
+  const body = document.createElement('div');
+  body.className = 'fbody';
+  body.hidden = !open;
+  btn.addEventListener('click', () => {
+    open = !open;
+    body.hidden = !open;
+    btn.setAttribute('aria-expanded', String(open));
+    safeStorage('set', 'filtersOpen', open ? '1' : '0');
+  });
+  box.append(bar, body);
 
   const chips = document.createElement('div');
   chips.className = 'chips';
@@ -905,7 +949,7 @@ function renderFilterBox() {
     });
     chips.append(b);
   }
-  box.append(chips);
+  body.append(chips);
 
   // place: comarca or municipality
   const place = document.createElement('div');
@@ -968,7 +1012,7 @@ function renderFilterBox() {
     });
     place.append(wrap, list);
   }
-  box.append(place);
+  body.append(place);
 
   if (filtersActive()) {
     const clear = document.createElement('button');
@@ -976,7 +1020,7 @@ function renderFilterBox() {
     clear.className = 'linklike filters-clear';
     clear.textContent = 'Treu tots els filtres';
     clear.addEventListener('click', () => { activeFilters.clear(); placeFilter = null; onFiltersChange(); });
-    box.append(clear);
+    body.append(clear);
   }
   return box;
 }
@@ -1027,7 +1071,8 @@ function renderNode(node, depth) {
   const count = document.createElement('span');
   count.className = 'count';
   const nLines = passCount(node);
-  count.textContent = nLines === 1 ? '1 línia' : `${nLines} línies`;
+  count.textContent = nLines.toLocaleString('ca');
+  count.title = nLines === 1 ? '1 línia' : `${nLines.toLocaleString('ca')} línies`;
   label.append(count);
   const chev = document.createElement('span');
   chev.className = 'chev';
@@ -1110,8 +1155,12 @@ function syncChecks(root = panel) {
     const st = nodeState(node);
     cb.checked = st === 'all';
     cb.indeterminate = st === 'some';
+    cb.closest('.row')?.classList.toggle('off', st === 'none'); // hidden networks read as greyed out
   }
-  for (const cb of root.querySelectorAll('input[data-route]')) cb.checked = !!visible[cb.dataset.route];
+  for (const cb of root.querySelectorAll('input[data-route]')) {
+    cb.checked = !!visible[cb.dataset.route];
+    cb.closest('.row')?.classList.toggle('off', !cb.checked);
+  }
 }
 
 const nodeIndex = new Map();
@@ -2411,6 +2460,14 @@ async function init() {
     if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input')); }
   });
   $('#sb-toggle').addEventListener('click', () => document.body.classList.toggle('sb-collapsed'));
+  setupTreeMenu();
+  $('#info-btn').addEventListener('click', () => {
+    $('#search').value = '';
+    popup?.remove();
+    if (selected !== null || focusedStation) resetHighlight();
+    showTab('info');
+    document.body.classList.remove('sb-collapsed');
+  });
   // Esc anywhere outside the search box deselects too
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && e.target !== $('#search')) deselect();

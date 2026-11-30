@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Visor del transport públic de Catalunya</title>
+    <title>Xarxa · transport públic de Catalunya</title>
     <meta name="description" content="Mapa de totes les línies de transport públic de Catalunya: metro, FGC, Rodalies, TRAM, bus urbà i interurbà." />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   </head>
@@ -17,11 +17,11 @@
                 <path d="M5 5H27L5 27Z" fill="#fff" stroke="#fff" stroke-width="3" stroke-linejoin="round" />
               </svg>
             </div>
-            <div>
-              <h1>Visor del transport públic</h1>
-              <p>Catalunya</p>
-            </div>
+            <h1>Xarxa <span>transport públic de Catalunya</span></h1>
           </div>
+          <button id="info-btn" class="hd-btn" type="button" aria-label="Informació, fonts i avís" title="Informació, fonts i avís">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+          </button>
           <button id="sb-toggle" class="icon-btn" aria-label="Amaga o mostra el panell" title="Amaga o mostra el panell">
             <svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6" /></svg>
           </button>
@@ -33,7 +33,12 @@
         <nav class="tabs" role="tablist" aria-label="Seccions del panell">
           <button class="tab" role="tab" data-tab="xarxes">Xarxes</button>
           <button class="tab" role="tab" data-tab="capes">Capes</button>
-          <button class="tab" role="tab" data-tab="info">Info</button>
+          <div class="tab-menu">
+            <button id="tree-menu-btn" class="hd-btn" type="button" aria-label="Més accions" title="Més accions" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" /><circle cx="12" cy="12" r="1.2" /><circle cx="19" cy="12" r="1.2" /></svg>
+            </button>
+            <div id="tree-menu" class="menu" role="menu" hidden></div>
+          </div>
         </nav>
         <div id="panel" class="panel"><div class="loading">Carregant dades…</div></div>
         <footer class="sb-footer" id="footer"></footer>
