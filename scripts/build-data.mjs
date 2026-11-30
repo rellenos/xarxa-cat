@@ -1193,6 +1193,36 @@ async function writeAmb() {
 }
 
 // Catalonia outline (OSM relation 349053 via Nominatim, already simplified) -> border + outside mask.
+// The drawn border of Catalonia: land borders only. The boundary polygon follows the coastline and carries ~50
+// islets and breakwaters, and the blurred halo turned all of that into smudges along the coast. Keep the arc of the
+// main ring between the French border at the sea (Cap Cerbère) and the Sénia mouth that doesn't run along the
+// coast, plus inland pieces of land (Llívia).
+function landBorder(polys) {
+  const area = (r) => {
+    let a = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[j][0] - r[i][0]) * (r[j][1] + r[i][1]);
+    return Math.abs(a / 2) * 111.32 * 111.32 * Math.cos(41.5 * Math.PI / 180); // km²
+  };
+  const rings = polys.map((p) => p[0]).sort((a, b) => area(b) - area(a));
+  const main = rings[0].slice(0, -1); // open ring
+  const nearest = (p) => main.reduce((best, q, i) => {
+    const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2;
+    return d < best[1] ? [i, d] : best;
+  }, [-1, Infinity])[0];
+  const i = nearest([3.1717, 42.433]); // French border at the sea
+  const j = nearest([0.5165, 40.523]); // mouth of the Sénia (border with Valencia)
+  const [lo, hi] = i < j ? [i, j] : [j, i];
+  const inner = main.slice(lo, hi + 1);
+  const outer = [...main.slice(hi), ...main.slice(0, lo + 1)];
+  // the coastal arc is the one that passes by Barcelona's seafront
+  const bcn = [2.19, 41.38];
+  const closeTo = (arc) => Math.min(...arc.map((q) => (q[0] - bcn[0]) ** 2 + (q[1] - bcn[1]) ** 2));
+  const land = closeTo(inner) < closeTo(outer) ? outer : inner;
+  // other pieces: inland exclaves (Llívia, 13 km²); the islets are all well under 1 km²
+  const exclaves = rings.slice(1).filter((r) => area(r) > 5);
+  return [land, ...exclaves];
+}
+
 async function writeBoundary() {
   const cache = path.join(RAW, 'catalunya-boundary.json');
   if (REFRESH || !fs.existsSync(cache)) {
@@ -1221,7 +1251,7 @@ async function writeBoundary() {
     type: 'FeatureCollection',
     features: [
       { type: 'Feature', properties: { kind: 'mask' }, geometry: { type: 'Polygon', coordinates: [world, ...polys.map((p) => p[0])] } },
-      { type: 'Feature', properties: { kind: 'border' }, geometry: { type: 'MultiPolygon', coordinates: polys } },
+      { type: 'Feature', properties: { kind: 'border' }, geometry: { type: 'MultiLineString', coordinates: landBorder(polys) } },
     ],
   };
   fs.writeFileSync(path.join(OUT, 'catalunya.geojson'), JSON.stringify(fc));
