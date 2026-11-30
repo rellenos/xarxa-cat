@@ -345,6 +345,59 @@ function renderTree() {
   panel.scrollTop = Number(safeStorage('get', 'scroll:xarxes') || 0);
 }
 
+// ---------- phone bottom sheet: peek (header + search), half, full ----------
+const isPhone = () => window.matchMedia('(max-width: 767px)').matches;
+function setSheet(state) {
+  document.body.classList.toggle('sb-collapsed', state === 'peek');
+  document.body.classList.toggle('sb-full', state === 'full');
+}
+const sheetState = () => (document.body.classList.contains('sb-collapsed') ? 'peek' : document.body.classList.contains('sb-full') ? 'full' : 'half');
+
+function setupSheet() {
+  const sb = $('#sidebar');
+  // chevron: hide down to the peek height, or bring it back
+  $('#sb-toggle').addEventListener('click', () => setSheet(sheetState() === 'peek' ? 'half' : 'peek'));
+  // tapping the handle: full ⇄ half
+  $('#sheet-handle').addEventListener('click', () => { if (!dragMoved) setSheet(sheetState() === 'full' ? 'half' : 'full'); });
+  // the keyboard covers the bottom half: searching opens the sheet fully
+  $('#search').addEventListener('focus', () => { if (isPhone()) setSheet('full'); });
+
+  // drag from the handle or the header (not its buttons); release snaps to the nearest height
+  let startY = 0, startH = 0, dragging = false, dragMoved = false;
+  const down = (e) => {
+    if (!isPhone() || e.target.closest('button:not(#sheet-handle)')) return;
+    dragging = true;
+    dragMoved = false;
+    startY = e.clientY;
+    startH = sb.getBoundingClientRect().height;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const move = (e) => {
+    if (!dragging) return;
+    const dy = e.clientY - startY;
+    if (!dragMoved && Math.abs(dy) < 6) return;
+    if (!dragMoved) { dragMoved = true; document.body.classList.add('sheet-dragging'); }
+    sb.style.height = `${Math.min(window.innerHeight - 40, Math.max(110, startH - dy))}px`;
+  };
+  const up = () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove('sheet-dragging');
+    if (!dragMoved) return;
+    const h = sb.getBoundingClientRect().height, vh = window.innerHeight;
+    sb.style.height = '';
+    const targets = [['peek', 136], ['half', vh * 0.55], ['full', vh - 56]];
+    setSheet(targets.reduce((a, b) => (Math.abs(b[1] - h) < Math.abs(a[1] - h) ? b : a))[0]);
+    setTimeout(() => { dragMoved = false; }, 0); // the click that follows a drag is not a tap
+  };
+  for (const el of [$('#sheet-handle'), $('.sb-header')]) {
+    el.addEventListener('pointerdown', down);
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  }
+}
+
 // «⋯» menu next to the tabs (Xarxes only): show all, hide all, fold the tree
 const TREE_ACTIONS = [
   ['Mostra totes les línies', () => { visible.fill(1); onVisibilityChange(); }],
@@ -869,6 +922,7 @@ function placeBounds(p) {
 }
 
 function setPlace(p) {
+  if (isPhone() && sheetState() === 'full') setSheet('half'); // let the map show what we centre on
   placeFilter = p;
   if (p) {
     // choosing a place shows all of its lines, even those hidden in the tree (or after «Amaga-ho tot»)
@@ -1654,6 +1708,7 @@ function updateFooter() {
 }
 
 function fitRoute(i) {
+  if (isPhone() && sheetState() === 'full') setSheet('half'); // let the map show what we centre on
   const [x0, y0, x1, y1] = DATA.routes[i].b;
   const isMobile = window.innerWidth < 768;
   map.fitBounds([[x0, y0], [x1, y1]], {
@@ -1697,6 +1752,7 @@ function highlightRoutes(ids) {
 }
 
 function fitRoutes(ids) {
+  if (isPhone() && sheetState() === 'full') setSheet('half'); // let the map show what we centre on
   let b = [180, 90, -180, -90];
   for (const i of ids) {
     const r = DATA.routes[i].b;
@@ -1817,6 +1873,7 @@ function mapOffset() {
 }
 
 function focusStop(si, zoom = 15.5) {
+  if (isPhone() && sheetState() === 'full') setSheet('half'); // let the map show what we centre on
   const s = DATA.stops[si];
   if (selected !== null && !DATA.routes[selected].st.includes(si)) resetHighlight();
   map.flyTo({ center: [s.x, s.y], zoom: Math.max(map.getZoom(), zoom), offset: mapOffset() });
@@ -2488,7 +2545,7 @@ async function init() {
     if (e.key === 'Enter') panel.querySelector('.group-result-btn, button.result')?.click();
     if (e.key === 'Escape') { e.target.value = ''; e.target.dispatchEvent(new Event('input')); }
   });
-  $('#sb-toggle').addEventListener('click', () => document.body.classList.toggle('sb-collapsed'));
+  setupSheet();
   setupTreeMenu();
   $('#info-btn').addEventListener('click', () => {
     $('#search').value = '';
