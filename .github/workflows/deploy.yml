@@ -54,13 +54,15 @@ jobs:
       # Lines seen for the first time are added to the registry; keep it in the repo so next week knows them.
       # (A push made with GITHUB_TOKEN does not start another workflow run.)
       - name: Save line registry
+        continue-on-error: true # never block the deploy because of the registry
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/seen-routes.json
           if ! git diff --cached --quiet; then
             git commit -m "Actualitza el registre de línies"
-            git pull --rebase
+            # the restored OSRM cache leaves the tree dirty: stash it around the rebase
+            git pull --rebase --autostash
             git push
           fi
 
