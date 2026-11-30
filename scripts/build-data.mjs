@@ -629,7 +629,7 @@ async function processFeed(cfg, out) {
           const g = await railGraph();
           const rail = routeByRail(g, pts, cfg.highSpeed ? cfg.highSpeed(r) : false);
           if (pts.some((p) => !insideRailBbox(p))) r.clipped = true;
-          if (rail) lines.push(simplify(rail, 0.00003));
+          if (rail) for (const part of rail) lines.push(simplify(part, 0.00003));
           else { allRouted = false; }
           continue;
         }

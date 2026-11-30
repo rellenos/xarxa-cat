@@ -26,7 +26,9 @@ export function buildRailGraph(osm) {
   };
   for (const w of osm.elements) {
     if (!w.geometry || w.geometry.length < 2) continue;
-    const hs = w.tags?.highspeed === 'yes' || /^1435$/.test(w.tags?.gauge || '');
+    // High-speed = standard gauge only. Not the highspeed=yes tag: upgraded Iberian-gauge lines (the Mediterranean
+    // corridor through Castelló, 1668 mm) carry it and are used by every regional train.
+    const hs = /^1435$/.test(w.tags?.gauge || '');
     let prev = node(w.geometry[0]);
     for (let j = 1; j < w.geometry.length; j++) {
       const cur = node(w.geometry[j]);
@@ -44,17 +46,22 @@ export function buildRailGraph(osm) {
   return { coords, adj, grid };
 }
 
+// Track nodes near a point: the nearest one plus any within 400 m more, so a station is attached to every
+// parallel track (OSM often has one track per direction with no crossover for many km).
 function snap(g, p, maxM = 2500) {
   const cx = Math.floor(p[0] * 50), cy = Math.floor(p[1] * 50);
   const ring = Math.ceil(maxM / 1500);
-  let best = -1, bd = maxM;
+  const found = [];
   for (let dx = -ring; dx <= ring; dx++) for (let dy = -ring; dy <= ring; dy++) {
     for (const i of g.grid.get(`${cx + dx},${cy + dy}`) || []) {
       const d = dist(g.coords[i], p);
-      if (d < bd) { bd = d; best = i; }
+      if (d < maxM) found.push([i, d]);
     }
   }
-  return best;
+  if (!found.length) return [];
+  found.sort((x, y) => x[1] - y[1]);
+  const lim = found[0][1] + 400;
+  return found.filter(([, d]) => d <= lim).slice(0, 60);
 }
 
 // Small binary heap for A*
@@ -86,20 +93,23 @@ class Heap {
  * highSpeed: true favours high-speed (standard gauge) track, false keeps to the conventional network.
  */
 export function railPath(g, a, b, highSpeed, snapM = 2500) {
-  const s = snap(g, a, snapM), t = snap(g, b, snapM);
-  if (s < 0 || t < 0) return null;
-  if (s === t) return [g.coords[s]];
-  const factor = (hs) => (highSpeed ? (hs ? 1 : 2.5) : (hs ? 6 : 1));
-  const gScore = new Map([[s, 0]]);
+  const S = snap(g, a, snapM), T = snap(g, b, snapM);
+  if (!S.length || !T.length) return null;
+  const targets = new Set(T.map(([i]) => i));
+  if (S.some(([i]) => targets.has(i))) return [g.coords[S.find(([i]) => targets.has(i))[0]]];
+  // mild preferences: a strong penalty weakens the A* heuristic and the search runs out of steps
+  const factor = (hs) => (highSpeed ? (hs ? 1 : 1.8) : (hs ? 3 : 1));
+  // multi-source / multi-target A*: start from every nearby track node (cost = distance to the station)
+  const gScore = new Map();
   const from = new Map();
   const heap = new Heap();
-  heap.push(s, dist(g.coords[s], g.coords[t]));
-  const target = g.coords[t];
-  let steps = 0;
+  for (const [i, d] of S) { gScore.set(i, d); heap.push(i, d + dist(g.coords[i], b)); }
+  const target = b;
+  let steps = 0, t = -1;
   while (heap.size) {
     const u = heap.pop();
-    if (u === t) break;
-    if (++steps > 400000) return null;
+    if (targets.has(u)) { t = u; break; }
+    if (++steps > 1500000) return null;
     const gu = gScore.get(u);
     for (const e of g.adj[u]) {
       const ng = gu + e.d * factor(e.hs);
@@ -110,7 +120,7 @@ export function railPath(g, a, b, highSpeed, snapM = 2500) {
       }
     }
   }
-  if (!from.has(t)) return null;
+  if (t < 0) return null;
   const path = [];
   for (let v = t; v !== undefined; v = from.get(v)) path.push(g.coords[v]);
   path.reverse();
@@ -149,13 +159,17 @@ export function routeByRail(g, pts, highSpeed) {
     if (!inA && inB) seq.push({ p: borderPoint(next, pts[i]), border: true });
   }
   if (seq.length < 2) return null;
+  // A segment that can't be routed leaves a gap: joining the pieces across it would draw a straight line
+  const parts = [];
   let line = [];
+  const cut = () => { if (line.length >= 2) parts.push(line); line = []; };
   for (let i = 1; i < seq.length; i++) {
     const a = seq[i - 1], b = seq[i];
-    if (a.border && b.border) continue; // the train is outside the map between these two
+    if (a.border && b.border) { cut(); continue; } // the train is outside the map between these two
     const seg = railPath(g, a.p, b.p, highSpeed, a.border || b.border ? 25000 : 2500);
-    if (!seg) continue;
+    if (!seg) { cut(); continue; }
     line = line.length ? line.concat(seg.slice(1)) : seg;
   }
-  return line.length >= 2 ? line : null;
+  cut();
+  return parts.length ? parts : null;
 }
