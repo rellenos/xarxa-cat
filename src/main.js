@@ -9,6 +9,13 @@ import { STATION_TYPES, addStationIcons, stationIconURL } from './stations.js';
 maplibregl.setWorkerUrl(new URL(`vendor/maplibre-gl-worker.mjs?v=${maplibregl.getVersion()}`, document.baseURI).href);
 
 const asset = (p) => new URL(p, document.baseURI).href;
+// Panel appearance: 'auto' follows the system; 'light' / 'dark' are the viewer's choice (html[data-theme])
+const THEMES = [['auto', 'Automàtica'], ['light', 'Clara'], ['dark', 'Fosca']];
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+}
+applyTheme(safeStorage('get', 'theme'));
 const NONE = ['==', ['get', 'i'], -1];
 let basemapKey = BASEMAPS[safeStorage('get', 'basemap')] ? safeStorage('get', 'basemap') : DEFAULT_BASEMAP;
 // Line widths in px at zoom 7, 10, 13, 16, 18 (before the progressive factor).
@@ -396,6 +403,28 @@ function renderLayersTab() {
     grid.append(opt);
   }
   box.append(h, grid);
+  const th = document.createElement('h3');
+  th.className = 'section-title';
+  th.textContent = 'Aparença del panell';
+  const seg = document.createElement('div');
+  seg.className = 'theme-seg';
+  seg.setAttribute('role', 'radiogroup');
+  seg.setAttribute('aria-label', 'Aparença del panell');
+  const current = safeStorage('get', 'theme') || 'auto';
+  for (const [key, label] of THEMES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(key === current));
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      safeStorage('set', 'theme', key);
+      applyTheme(key);
+      seg.querySelectorAll('button').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+    });
+    seg.append(b);
+  }
+  box.append(th, seg);
   box.append(renderLayersBox('Transport', ['stations', 'zones', 'bikes', 'bikelanes']));
   box.append(renderLayersBox('Territori', ['provincies', 'comarques', 'vegueries', 'amb']));
   if (DATA.coverage) box.append(renderLayersBox('Anàlisi', ['service', 'coverage', 'uncovered']));
