@@ -4,6 +4,9 @@ Mapa web amb totes les línies de transport públic de Catalunya (metro, FGC, Ro
 regionals, TRAM, funiculars, bus TMB, bus AMB, bus urbà, bus interurbà i autocars),
 amb filtres per xarxa / operador / línia, cercador de línies i parades i fitxa de cada línia.
 
+**Web: <https://xarxa.deiyx.cat>** (GitHub Pages amb domini propi: registre `CNAME xarxa → rellenos.github.io` a la
+zona DNS de deiyx.cat, a Dinahosting, i *Settings → Pages → Custom domain* al repositori).
+
 > **Eina no oficial**, sense vinculació amb la Generalitat, l'ATM ni els operadors. Alguns traçats són aproximats i les
 > dades poden estar desactualitzades: consulteu sempre l'operador. (La web mostra aquest avís la primera visita i a
 > la pestanya Info.)
