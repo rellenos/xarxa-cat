@@ -48,7 +48,7 @@ Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N di
   Inclou ~200 operadors: TMB, FGC, Rodalies, Renfe regionals, TRAM, AMB, bus interurbà de la
   Generalitat i busos urbans (Girona, Lleida, Tarragona, Reus, Sabadell, Mataró…).
 - Les línies franceses (.liO / Hérault) que porta el feed s'exclouen.
-- **Llarga distància i internacional** (ferrocarril): Renfe AV/LD/MD (mdb-2620), Ouigo (mdb-2785) i iryo (mdb-3645),
+- **Llarga distància i internacional** (ferrocarril): Renfe AV/LD/MD (fitxer oficial de Renfe, `ssl.renfe.com/gtransit/Fichero_AV_LD`, actualitzat cada dia; el mirall mdb-2620 es va aturar a l'octubre de 2026), Ouigo (mdb-2785) i iryo (mdb-3645),
   només rutes que creuen la frontera de Catalunya. Renfe i Ouigo no publiquen traçat: es calcula sobre la xarxa
   ferroviària d'OpenStreetMap (`scripts/railroute.mjs`, A* sobre les vies dins el requadre del mapa, preferint alta
   velocitat per AVE/Euromed/Alvia/Ouigo). Fora del requadre la línia es talla a la vora. Cache: `data/raw/osm-rail.json`.
@@ -87,7 +87,7 @@ Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N di
   cada línia, sortides en un dia feiner, dissabte i diumenge (calendari GTFS: `calendar` + `calendar_dates` +
   `frequencies`). Es proven 12 dimarts–dijous, 6 dissabtes i 6 diumenges al voltant del dia del build (sense festius) i
   cada línia agafa el dia amb més servei, perquè obres o forats puntuals del feed no la deixin buida. Si una línia no
-  circula en cap d'aquests dies (feed antic al mirall, com Renfe LD), s'agafen les seves últimes setmanes i la fitxa
+  circula en cap d'aquests dies (feed antic al mirall, com passa amb Ouigo), s'agafen les seves últimes setmanes i la fitxa
   avisa que les dades són antigues. Sense `direction_id` (Rodalies) el sentit es dedueix d'on va cada tren.
   Resultat: nombre de sortides, primera i última, interval mitjà en hora punta (7–9.30 h) i de 9.30 a 20 h, i
   sortides per hora. A `index.json`, `pk` (minuts entre sortides en hora punta, feiner) alimenta el filtre *Freqüents*

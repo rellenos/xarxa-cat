@@ -45,19 +45,21 @@ const FEEDS = [
   {
     id: 'renfe-ld',
     name: 'Renfe — Alta Velocitat, Llarga i Mitja Distància',
-    url: 'https://files.mobilitydatabase.org/mdb-2620/latest.zip',
-    source: 'https://data.renfe.com/ (via Mobility Database mdb-2620)',
+    // Renfe's own file (updated daily): the Mobility Database mirror (mdb-2620) stopped at October 2026
+    url: 'https://ssl.renfe.com/gtransit/Fichero_AV_LD/google_transit.zip',
+    source: 'https://data.renfe.com/dataset/horarios-de-alta-velocidad-larga-distancia-y-media-distancia',
     group: 'ferroext', mode: 'rail', crossBorderOnly: true, nameFromStops: true,
+    // keys in upper case: the feed writes "Regional", "AVE Euromed", "Intercity"… (Alvia became Intercity in 2026)
     colors: {
-      AVE: '6D2C83', AVLO: '8E44AD', 'AVE INT': '4A2366', ALVIA: '2E6DB4', EUROMED: 'C2185B', Intercity: '607D8B',
-      MD: '8D6E63', REGIONAL: '8D6E63', 'REG.EXP.': 'A1887F', '*': '7E57C2',
+      AVE: '6D2C83', AVLO: '8E44AD', 'AVE INT': '4A2366', ALVIA: '2E6DB4', EUROMED: 'C2185B', 'AVE EUROMED': 'C2185B',
+      INTERCITY: '607D8B', AVANT: '9C4F96', 'AVANT EXP': '9C4F96', MD: '8D6E63', REGIONAL: '8D6E63', 'REG.EXP.': 'A1887F', '*': '7E57C2',
     },
-    highSpeed: (r) => /^(AVE|AVLO|AVE INT|EUROMED|ALVIA)$/i.test(r.short),
+    highSpeed: (r) => /^(AVE|AVLO|EUROMED|ALVIA|AVANT)\b/i.test(r.short),
     // third level in the panel: Renfe > service brand
     service: (short) => ({
-      AVE: 'AVE', 'AVE INT': 'AVE Internacional', AVLO: 'Avlo', ALVIA: 'Alvia', EUROMED: 'Euromed', Intercity: 'Intercity',
-      MD: 'Media Distancia', REGIONAL: 'Regional', 'REG.EXP.': 'Regional Exprés',
-    })[short] || null,
+      AVE: 'AVE', 'AVE INT': 'AVE Internacional', AVLO: 'Avlo', ALVIA: 'Alvia', EUROMED: 'Euromed', 'AVE EUROMED': 'Euromed',
+      INTERCITY: 'Intercity', AVANT: 'Avant', 'AVANT EXP': 'Avant', MD: 'Media Distancia', REGIONAL: 'Regional', 'REG.EXP.': 'Regional Exprés',
+    })[short.toUpperCase()] || null,
   },
   {
     id: 'ouigo',
@@ -137,7 +139,8 @@ async function eachRow(feed, name, onRow) {
     if (!line) continue;
     const vals = line.includes('"') ? parseCsvSync(line, { relax_quotes: true })[0] : line.split(',');
     const row = {};
-    for (let i = 0; i < header.length; i++) row[header[i]] = vals[i] ?? '';
+    // trim: some feeds (Renfe) pad every line with spaces, so the last field reads "1   " instead of "1"
+    for (let i = 0; i < header.length; i++) row[header[i]] = (vals[i] ?? '').trim();
     onRow(row);
     n++;
   }
@@ -368,7 +371,7 @@ async function processFeed(cfg, out) {
       short: cfg.shortName || cleanName(r.route_short_name).replace(cfg.shortPrefix || /^$/, ''),
       long: prettyRouteName(cleanName(r.route_long_name)),
       type: Number(r.route_type),
-      color: (cfg.colors?.[cleanName(r.route_short_name)] || cfg.colors?.['*'] || r.route_color || '').replace('#', '').toUpperCase(),
+      color: (cfg.colors?.[cleanName(r.route_short_name)] || cfg.colors?.[cleanName(r.route_short_name).toUpperCase()] || cfg.colors?.['*'] || r.route_color || '').replace('#', '').toUpperCase(),
       textColor: (r.route_text_color || '').replace('#', '').toUpperCase(),
       agency: agencyName,
       url: r.route_url || '',
