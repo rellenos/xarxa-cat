@@ -49,7 +49,10 @@ carretera d'OSRM es guarden a la cache d'Actions (llavor: `data/cache/osrm-route
   Els autònoms amb una sola línia van a "Petits operadors".
 - Línies duplicades (mateixa empresa + mateix número + mateixa zona, venen del feed de la Generalitat i del de
   l'operador) es fusionen en una.
-- `scripts/build-data.mjs` tria els traçats representatius de cada línia, els simplifica i genera:
+- `scripts/build-data.mjs` tria els traçats representatius de cada línia (fins a 30 variants per sentit; les cobertes
+  per una de més llarga es descarten), els simplifica i genera els fitxers. Les parades surten de **totes** les
+  variants, també les d'una sola expedició al dia (ramals a pobles petits com la L0573 a Pratdip o Riudecanyes):
+
   - `index.json` – línies, xarxes i parades (per al panell i el cercador)
   - `lines.geojson` – traçats (una feature per línia)
   - `stops.geojson` – parades

@@ -457,13 +457,15 @@ async function processFeed(cfg, out) {
     r.shapes = [];
     for (const arr of byDir.values()) {
       arr.sort((a, b) => b.count - a.count);
-      const top = arr[0].count;
-      for (const sc of arr.slice(0, 4)) {
-        if (sc.count < top * 0.15) break;
+      // every variant, even with one trip a day (branches to small villages: L0573 to Pratdip, Riudecanyes…).
+      // Stops come from all of them; the drawing from the 30 busiest, and variants already covered by a longer
+      // one are dropped when assembling.
+      arr.forEach((sc, k) => {
+        wantedTrips.set(sc.trip, rid);
+        if (k >= 30) return;
         r.shapes.push(sc.shape);
         wantedShapes.add(sc.shape);
-        wantedTrips.set(sc.trip, rid);
-      }
+      });
     }
     for (const arr of r.noShapeTrips.values()) for (const t of arr) wantedTrips.set(t, rid);
   }
