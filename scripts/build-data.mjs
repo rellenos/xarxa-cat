@@ -15,6 +15,7 @@ import { RAIL_QUERY, buildRailGraph, routeByRail, insideRailBbox } from './railr
 import { markNewRoutes, addAnnounced } from './news.mjs';
 import { pickDays, makeCalendar, toMin, summarize, addDays } from './timetable.mjs';
 import { buildBikeShare } from './bike.mjs';
+import { writeBikeLanes } from './bikelanes.mjs';
 import { POP_URL, POP_YEAR, BUS_RADIUS, RAIL_RADIUS, loadPopulationGrid, toUtm, pointIndex } from './coverage.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
@@ -1282,6 +1283,14 @@ async function main() {
   const places = await assignMunicipalities(out);
   const coverage = await writeCoverage(out, places);
 
+  // bike lanes (OpenStreetMap, cached in data/raw/osm-bike.json; --refresh downloads them again)
+  let bikeKm = null;
+  try {
+    bikeKm = await writeBikeLanes({ cacheFile: path.join(RAW, 'osm-bike.json'), outFile: path.join(OUT, 'carrils-bici.geojson'), refresh: REFRESH, simplify, log });
+  } catch (e) {
+    log('bike lanes skipped:', e.message);
+  }
+
   // shared bikes (CityBikes): on failure keep the previous file, the layer is optional
   try {
     const insideCatalonia = (x, y) => MUNICIPALITIES.some((mu) => x >= mu.b[0] && x <= mu.b[2] && y >= mu.b[1] && y <= mu.b[3] && pointInMultiPolygon(x, y, mu.mp));
@@ -1299,6 +1308,7 @@ async function main() {
     groups: GROUPS,
     places,
     coverage,
+    bikeKm,
     routes: out.routes,
     stops: out.stops.map((s) => ({ n: s.n, x: s.x, y: s.y, r: s.r, ...(s.z ? { z: s.z } : {}), ...(s.sv ? { sv: s.sv } : {}) })),
   };

@@ -387,3 +387,8 @@ img[src$="tram.svg"] { background: #008C7A; border-radius: 6px; padding: 3px; bo
 .bike-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .bike-legend i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .bike-legend .legend-note { flex-basis: 100%; margin: 2px 0 0; }
+.lane-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; padding: 4px 0 4px 24px; font-size: 12px; color: #3a3f47; }
+.lane-legend[hidden] { display: none; }
+.lane-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lane-legend i { width: 18px; height: 3px; border-radius: 2px; flex: none; }
+.lane-legend .legend-note { grid-column: 1 / -1; margin: 2px 0 0; }
