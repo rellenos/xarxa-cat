@@ -65,6 +65,15 @@ carretera d'OSRM es guarden a la cache d'Actions (llavor: `data/cache/osrm-route
   FGC, Rodalies i molts operadors no ho publiquen) i comarca / municipi (cada parada se situa dins els límits ICGC →
   camp `mu` de cada línia, `places` a `index.json`). Els tipus de servei se sumen; accessibilitat i lloc restringeixen.
 
+- **Horaris i freqüència** (`scripts/timetable.mjs` → `public/data/horaris.json`, carregat en obrir una línia): per a
+  cada línia, sortides en un dia feiner, dissabte i diumenge (calendari GTFS: `calendar` + `calendar_dates` +
+  `frequencies`). Es proven 12 dimarts–dijous, 6 dissabtes i 6 diumenges al voltant del dia del build (sense festius) i
+  cada línia agafa el dia amb més servei, perquè obres o forats puntuals del feed no la deixin buida. Si una línia no
+  circula en cap d'aquests dies (feed antic al mirall, com Renfe LD), s'agafen les seves últimes setmanes i la fitxa
+  avisa que les dades són antigues. Sense `direction_id` (Rodalies) el sentit es dedueix d'on va cada tren.
+  Resultat: nombre de sortides, primera i última, interval mitjà en hora punta (7–9.30 h) i de 9.30 a 20 h, i
+  sortides per hora. A `index.json`, `pk` (minuts entre sortides en hora punta, feiner) alimenta el filtre *Freqüents*
+  (≤ 15 min).
 - **Cobertura** (Capes → Anàlisi, `scripts/coverage.mjs`): població georeferenciada de l'Idescat (Cens 2025, graella
   de 62,5–250 m en UTM 31N; quadrícules < 17 persones amagades → es compten com 8) creuada amb les parades de les línies
   en servei. Per municipi: % de població a ≤500 m d'una parada i a ≤1 km de tren / metro / tram, i punts de població

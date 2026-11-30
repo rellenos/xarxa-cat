@@ -76,6 +76,11 @@ const SERVICE_FILTERS = [
   { key: 'dm', label: 'A demanda', title: 'Transport a demanda (TAD): cal reservar el servei', test: (r) => r.dm },
   { key: 'nw', label: 'Novetats', title: 'Línies noves (últims 60 dies), que encara no circulen o anunciades', test: (r) => r.nw || r.ns || r.g === 'anunciat' },
 ];
+const FREQ_FILTER = {
+  key: 'fq', label: 'Freqüents',
+  title: 'Com a mínim un pas cada 15 minuts en hora punta, en dia feiner (horari teòric)',
+  test: (r) => r.pk && r.pk <= 15,
+};
 const WC_FILTER = {
   key: 'wc', label: 'Accessibles',
   title: 'Totes les expedicions adaptades a cadira de rodes, segons les dades dels operadors (FGC, Rodalies i molts autobusos no ho publiquen)',
@@ -583,12 +588,15 @@ function routeInPlace(r, p) {
   return r.mu.some((m) => DATA.places.munis[m].c === p.i);
 }
 
+// these narrow the result (AND); the service types add up (OR)
+const NARROW_FILTERS = () => [FREQ_FILTER, WC_FILTER];
+
 function recomputePasses() {
   const svc = SERVICE_FILTERS.filter((f) => activeFilters.has(f.key));
-  const wc = activeFilters.has(WC_FILTER.key);
+  const narrow = NARROW_FILTERS().filter((f) => activeFilters.has(f.key));
   DATA.routes.forEach((r, i) => {
     passes[i] = (!svc.length || svc.some((f) => f.test(r)))
-      && (!wc || WC_FILTER.test(r))
+      && narrow.every((f) => f.test(r))
       && (!placeFilter || routeInPlace(r, placeFilter)) ? 1 : 0;
   });
 }
@@ -605,7 +613,7 @@ function onFiltersChange() {
 // Number of lines a chip would give, given the other active filters
 function chipCount(f) {
   const isSvc = SERVICE_FILTERS.includes(f);
-  const wc = activeFilters.has(WC_FILTER.key) && f !== WC_FILTER;
+  const narrow = NARROW_FILTERS().filter((x) => x !== f && activeFilters.has(x.key));
   let n = 0;
   for (const r of DATA.routes) {
     if (!f.test(r)) continue;
@@ -613,7 +621,7 @@ function chipCount(f) {
       const svc = SERVICE_FILTERS.filter((s) => activeFilters.has(s.key));
       if (svc.length && !svc.some((s) => s.test(r))) continue;
     }
-    if (wc && !WC_FILTER.test(r)) continue;
+    if (!narrow.every((x) => x.test(r))) continue;
     if (placeFilter && !routeInPlace(r, placeFilter)) continue;
     n++;
   }
@@ -684,7 +692,7 @@ function renderFilterBox() {
 
   const chips = document.createElement('div');
   chips.className = 'chips';
-  for (const f of [...SERVICE_FILTERS, WC_FILTER]) {
+  for (const f of [...SERVICE_FILTERS, FREQ_FILTER, WC_FILTER]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `chip chip-${f.key}`;
@@ -781,6 +789,7 @@ const FILTER_ICONS = {
   nt: '<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>',
   expres: '<svg viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/></svg>',
   dm: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>',
+  fq: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>',
   nw: '<svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>',
   wc: '<svg viewBox="0 0 24 24"><circle cx="11" cy="4" r="1.6"/><path d="M11 7v6h5l2 5"/><path d="M8 10.5a5.5 5.5 0 1 0 7.5 7"/></svg>',
   place: '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.3"/></svg>',
@@ -963,6 +972,106 @@ function revealNode(key) {
 const findNode = (k) => nodeIndex.get(k);
 
 // ---------- route detail ----------
+// ---------- timetables (data/horaris.json, loaded the first time a line is opened) ----------
+let timetablesPromise = null;
+const loadTimetables = () => (timetablesPromise ||= fetch(asset('data/horaris.json')).then((r) => r.json()).catch(() => null));
+const DAY_TABS = [['f', 'Feiner'], ['s', 'Dissabte'], ['d', 'Diumenge']];
+let ttDay = 'f';
+const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const every = (min) => (min >= 60 ? `cada ${(min / 60).toLocaleString('ca', { maximumFractionDigits: 1 })} h` : `cada ${min} min`);
+
+function renderTimetable(i) {
+  const sec = document.createElement('section');
+  sec.className = 'tt';
+  sec.style.setProperty('--line', routeColor(DATA.routes[i]));
+  sec.innerHTML = '<h3>Horaris i freqüència</h3><p class="muted tt-loading">Carregant horaris…</p>';
+  loadTimetables().then((T) => {
+    if (!sec.isConnected && selected !== i) return;
+    const tt = T?.lines?.[i];
+    sec.querySelector('.tt-loading')?.remove();
+    if (!tt || (!tt.f && !tt.s && !tt.d)) {
+      sec.insertAdjacentHTML('beforeend', '<p class="muted">Sense horaris per als dies de referència.</p>');
+      return;
+    }
+    const tabs = document.createElement('div');
+    tabs.className = 'tt-tabs';
+    tabs.setAttribute('role', 'tablist');
+    const body = document.createElement('div');
+    body.className = 'tt-body';
+    const show = (day) => {
+      ttDay = day;
+      tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.day === day)));
+      body.replaceChildren(timetableDay(tt[day], tt[day]?.dt || T.days[day][0]));
+    };
+    for (const [day, label] of DAY_TABS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.day = day;
+      b.setAttribute('role', 'tab');
+      b.textContent = label;
+      if (!tt[day]) b.classList.add('off');
+      b.addEventListener('click', () => show(day));
+      tabs.append(b);
+    }
+    sec.append(tabs, body);
+    show(tt[ttDay] ? ttDay : DAY_TABS.find(([d]) => tt[d])[0]);
+  });
+  return sec;
+}
+
+function timetableDay(d, date) {
+  const box = document.createElement('div');
+  const day = new Date(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T12:00:00`);
+  const old = Date.now() - day.getTime() > 30 * 864e5; // the operator's feed has nothing more recent
+  const when = day.toLocaleDateString('ca', { weekday: 'long', day: 'numeric', month: 'long', ...(old ? { year: 'numeric' } : {}) });
+  if (old) {
+    const warn = document.createElement('p');
+    warn.className = 'tt-old';
+    warn.textContent = `Les dades obertes d’aquest operador no tenen horaris més recents: es mostren els del ${when}.`;
+    box.append(warn);
+  }
+  if (!d) {
+    box.insertAdjacentHTML('beforeend', `<p class="tt-none">No circula</p><p class="tt-note">Horari teòric del ${when}.</p>`);
+    return box;
+  }
+  const fmt = (n) => n.toLocaleString('ca');
+  const rows = [
+    ['Sortides', d.m !== d.n ? `${fmt(d.n)} (≈${fmt(d.m)} per sentit)` : fmt(d.n)],
+    d.a === d.z ? ['Sortida', hhmm(d.a)] : ['Primera i última', `${hhmm(d.a)} – ${hhmm(d.z)}`],
+    ...(d.p || d.o ? [
+      ['Hora punta (7–9.30 h)', d.p ? every(d.p) : 'sense pas regular'],
+      ['Resta del dia (9.30–20 h)', d.o ? every(d.o) : 'sense pas regular'],
+    ] : [['Freqüència', 'poques sortides al dia']]),
+  ];
+  const dl = document.createElement('dl');
+  dl.className = 'meta tt-meta';
+  for (const [k, v] of rows) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = v;
+    dl.append(dt, dd);
+  }
+  // departures per hour in the busiest direction
+  const max = Math.max(...d.h, 1);
+  const chart = document.createElement('div');
+  chart.className = 'tt-chart';
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', 'Sortides per hora');
+  d.h.forEach((n, h) => {
+    const bar = document.createElement('span');
+    bar.style.height = `${(n / max) * 100}%`;
+    bar.title = `${String(h).padStart(2, '0')} h: ${n} sortides`;
+    chart.append(bar);
+  });
+  const axis = document.createElement('div');
+  axis.className = 'tt-axis';
+  axis.innerHTML = '<span>0 h</span><span>6 h</span><span>12 h</span><span>18 h</span><span>24 h</span>';
+  const note = document.createElement('p');
+  note.className = 'tt-note';
+  note.textContent = `Sortides per hora des de la primera parada, en el sentit amb més servei. Horari teòric del ${when} segons les dades GTFS: pot no recollir canvis puntuals.`;
+  box.append(dl, chart, axis, note);
+  return box;
+}
+
 function renderRouteDetail(i) {
   setTabBar(null);
   const r = DATA.routes[i];
@@ -1089,6 +1198,7 @@ function renderRouteDetail(i) {
   }
   if (r.ast) h3.textContent = r.ax ? 'Parades anunciades (ubicació aproximada)' : 'Parades anunciades';
   box.append(back, head, meta, actions);
+  if (r.m !== 'plan') box.append(renderTimetable(i));
   if (r.st.length || r.ast?.length) box.append(h3, list);
   panel.append(box);
   panel.scrollTop = 0;

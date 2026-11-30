@@ -13,6 +13,7 @@ import { fetchPlanned, buildProjects, refFromName, PLANNED_MODE_LABEL, overpass 
 import { STATIONS_QUERY, buildStations } from './stations.mjs';
 import { RAIL_QUERY, buildRailGraph, routeByRail, insideRailBbox } from './railroute.mjs';
 import { markNewRoutes, addAnnounced } from './news.mjs';
+import { pickDays, makeCalendar, toMin, summarize, addDays } from './timetable.mjs';
 import { POP_URL, POP_YEAR, BUS_RADIUS, RAIL_RADIUS, loadPopulationGrid, toUtm, pointIndex } from './coverage.mjs';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
@@ -20,6 +21,7 @@ const RAW = path.join(ROOT, 'data', 'raw');
 const OUT = path.join(ROOT, 'public', 'data');
 const REFRESH = process.argv.includes('--refresh');
 const TODAY = new Date().toISOString().slice(0, 10).replace(/-/g, ''); // YYYYMMDD (UTC)
+const DAYS = pickDays(TODAY); // representative weekday, Saturday, Sunday for timetables
 
 const FEEDS = [
   {
@@ -382,10 +384,23 @@ async function processFeed(cfg, out) {
   // first day each service runs (calendar with any weekday, or an added calendar_dates day) -> lines not running yet
   const serviceFirst = new Map();
   const earlier = (sid, d) => { if (d && (!serviceFirst.has(sid) || d < serviceFirst.get(sid))) serviceFirst.set(sid, d); };
+  const calendar = makeCalendar();
+  const serviceLast = new Map();
+  const later = (sid, d) => { if (d && !(serviceLast.get(sid) >= d)) serviceLast.set(sid, d); };
   await eachRow(feed, 'calendar.txt', (c) => {
+    calendar.addCalendar(c);
+    if (['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].some((d) => c[d] === '1')) later(c.service_id, c.end_date);
     if (['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].some((d) => c[d] === '1')) earlier(c.service_id, c.start_date);
   });
-  await eachRow(feed, 'calendar_dates.txt', (c) => { if (c.exception_type === '1') earlier(c.service_id, c.date); });
+  await eachRow(feed, 'calendar_dates.txt', (c) => {
+    calendar.addDate(c);
+    if (c.exception_type === '1') { earlier(c.service_id, c.date); later(c.service_id, c.date); }
+  });
+  const feedDays = DAYS;
+  const tripService = new Map(); // trip -> service (for lines that need fallback dates)
+  // trips running on the representative weekday / Saturday / Sunday (for timetables and frequencies)
+  const dayTrips = new Map(); // trip -> { rid, dir, dates: [candidate YYYYMMDD], t: first departure, seq }
+  const candidates = [...new Set(Object.values(feedDays).flat())];
 
   // trips
   const tripRoute = new Map();
@@ -397,6 +412,11 @@ async function processFeed(cfg, out) {
     if (first && (!r.firstDay || first < r.firstDay)) r.firstDay = first;
     if (t.wheelchair_accessible === '1') r.wcYes++;
     const dir = t.direction_id || '0';
+    const dates = candidates.filter((d) => calendar.active(t.service_id, d));
+    if (dates.length) dayTrips.set(t.trip_id, { rid: t.route_id, dir, dates, t: null, seq: Infinity });
+    else tripService.set(t.trip_id, { sid: t.service_id, dir });
+    const last = serviceLast.get(t.service_id);
+    if (last && !(r.lastDay >= last)) r.lastDay = last;
     if (t.shape_id) {
       const key = `${dir}|${t.shape_id}`;
       const sc = r.shapeCounts.get(key);
@@ -409,6 +429,20 @@ async function processFeed(cfg, out) {
     }
     tripRoute.set(t.trip_id, t.route_id);
   });
+
+  // Lines with no trip on any candidate date (outdated feed in the mirror, seasonal line…): use their last weeks
+  const withDays = new Set([...dayTrips.values()].map((dt) => dt.rid));
+  for (const [rid, r] of routes) {
+    if (withDays.has(rid) || !r.lastDay || r.lastDay > addDays(TODAY, 120)) continue;
+    r.ttDays = pickDays(addDays(r.lastDay, -14));
+  }
+  for (const [tid, { sid, dir }] of tripService) {
+    const rid = tripRoute.get(tid);
+    const r = routes.get(rid);
+    if (!r?.ttDays) continue;
+    const dates = [...new Set(Object.values(r.ttDays).flat())].filter((d) => calendar.active(sid, d));
+    if (dates.length) dayTrips.set(tid, { rid, dir, dates, t: null, seq: Infinity });
+  }
 
   // Choose representative shapes per route/direction and trips to read stops from.
   const wantedShapes = new Set();
@@ -438,6 +472,13 @@ async function processFeed(cfg, out) {
   // stop_times for sample trips
   const tripStops = new Map();
   await eachRow(feed, 'stop_times.txt', (st) => {
+    const dt = dayTrips.get(st.trip_id);
+    if (dt) {
+      const seq = Number(st.stop_sequence);
+      const time = st.departure_time || st.arrival_time;
+      if (seq < dt.seq && time) { dt.seq = seq; dt.t = toMin(time); dt.a = st.stop_id; }
+      if (!(seq <= dt.zseq)) { dt.zseq = seq; dt.z = st.stop_id; } // last stop, to infer the direction
+    }
     if (!wantedTrips.has(st.trip_id)) return;
     const arr = tripStops.get(st.trip_id) || [];
     // pickup/drop-off type 2 = must phone the agency (on-demand service)
@@ -456,6 +497,57 @@ async function processFeed(cfg, out) {
       type: s.location_type || '0',
     });
   });
+
+  // frequency-based trips: one departure per headway between start and end (offset from the template's first stop)
+  const freqDeps = new Map();
+  await eachRow(feed, 'frequencies.txt', (f) => {
+    if (!dayTrips.has(f.trip_id)) return;
+    const arr = freqDeps.get(f.trip_id) || [];
+    for (let t = toMin(f.start_time); t < toMin(f.end_time); t += Math.max(1, Number(f.headway_secs) / 60)) arr.push(Math.round(t));
+    freqDeps.set(f.trip_id, arr);
+  });
+  // Feeds without direction_id (Rodalies…): infer it from where each trip goes, projected on the axis between the
+  // route's most common first stop and the farthest point from it
+  const dirsOf = new Map();
+  for (const dt of dayTrips.values()) (dirsOf.get(dt.rid) || dirsOf.set(dt.rid, new Set()).get(dt.rid)).add(dt.dir);
+  const pos = (sid) => { const p = stops.get(sid); return p ? [p.lon, p.lat] : null; };
+  const byRoute = new Map();
+  for (const dt of dayTrips.values()) if (dirsOf.get(dt.rid).size === 1) (byRoute.get(dt.rid) || byRoute.set(dt.rid, []).get(dt.rid)).push(dt);
+  for (const trips of byRoute.values()) {
+    const ends = trips.map((dt) => [pos(dt.a), pos(dt.z)]).filter(([a, z]) => a && z);
+    if (ends.length < 2) continue;
+    const ref = ends[0][0];
+    const far = ends.flat().reduce((b, p) => ((p[0] - ref[0]) ** 2 + (p[1] - ref[1]) ** 2 > (b[0] - ref[0]) ** 2 + (b[1] - ref[1]) ** 2 ? p : b), ref);
+    const ax = [far[0] - ref[0], far[1] - ref[1]];
+    if (!ax[0] && !ax[1]) continue; // circular line: one direction is right
+    for (const dt of trips) {
+      const a = pos(dt.a), z = pos(dt.z);
+      if (a && z) dt.dir = (z[0] - a[0]) * ax[0] + (z[1] - a[1]) * ax[1] >= 0 ? 'a' : 'b';
+    }
+  }
+
+  // departures per route, date and direction; each day type takes its busiest candidate date
+  const deps = new Map(); // rid -> Map(date -> Map(dir -> [min]))
+  for (const [tid, dt] of dayTrips) {
+    const times = freqDeps.get(tid) || (dt.t === null ? [] : [dt.t]);
+    if (!times.length) continue;
+    const byDate = deps.get(dt.rid) || deps.set(dt.rid, new Map()).get(dt.rid);
+    for (const date of dt.dates) {
+      const m = byDate.get(date) || byDate.set(date, new Map()).get(date);
+      (m.get(dt.dir) || m.set(dt.dir, []).get(dt.dir)).push(...times);
+    }
+  }
+  const count = (m) => [...m.values()].reduce((a, x) => a + x.length, 0);
+  for (const [rid, byDate] of deps) {
+    const r = routes.get(rid);
+    if (!r) continue;
+    r.timetable = {};
+    for (const [day, dates] of Object.entries(r.ttDays || feedDays)) {
+      let best = null;
+      for (const d of dates) if (byDate.has(d) && (!best || count(byDate.get(d)) > count(byDate.get(best)))) best = d;
+      r.timetable[day] = best ? summarize(byDate.get(best), best) : null;
+    }
+  }
 
   // ATM fare sectors ("1", "2C", "3A", "2B'"…): stop -> sector name (parents inherit from children)
   const sectorArea = new Map();
@@ -579,6 +671,7 @@ async function processFeed(cfg, out) {
       wc: r.wcYes && r.wcYes >= r.trips * 0.9 ? 1 : r.wcYes ? 2 : undefined,
       // not running yet: first service day (YYYYMMDD) is after the build day
       ns: r.firstDay && r.firstDay > TODAY ? r.firstDay : undefined,
+      tt: r.timetable,
       st: stopIds.map((sid) => {
         const key = `${cfg.id}:${sid}`;
         if (!out.stopIndex.has(key)) {
@@ -1146,8 +1239,23 @@ async function main() {
   const places = await assignMunicipalities(out);
   const coverage = await writeCoverage(out, places);
 
+  // timetables go to their own file (loaded when a line is opened); the index keeps the weekday peak headway
+  const timetables = out.routes.map((r) => {
+    const tt = r.tt || null;
+    delete r.tt;
+    const f = tt?.f;
+    if (f) {
+      r.pk = f.p ?? f.o ?? undefined; // minutes between departures, weekday rush hour (or daytime)
+      r.nf = f.n; // weekday departures
+    }
+    return tt;
+  });
+  fs.writeFileSync(path.join(OUT, 'horaris.json'), JSON.stringify({ days: DAYS, lines: timetables }));
+  log('horaris.json', (fs.statSync(path.join(OUT, 'horaris.json')).size / 1e6).toFixed(2), 'MB, days', JSON.stringify(DAYS));
+
   const index = {
     generated: new Date().toISOString(),
+    days: DAYS,
     sources: FEEDS.map(({ id, name, source }) => ({ id, name, source })),
     groups: GROUPS,
     places,
