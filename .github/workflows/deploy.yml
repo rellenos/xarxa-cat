@@ -4,7 +4,11 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 4 * * 1' # every Monday 04:00 UTC: fresh GTFS data
+    # Fresh GTFS data on Monday and Thursday. Off the hour on purpose: GitHub drops scheduled runs at :00 under load
+    # (the first Monday run, at 04:00, never started).
+    - cron: '37 4 * * 1'
+    - cron: '37 4 * * 4'
+    - cron: '7,37 * * * *' # TEMPORARY: check that scheduled runs start at all; remove after the first one
   workflow_dispatch:
 
 permissions:
