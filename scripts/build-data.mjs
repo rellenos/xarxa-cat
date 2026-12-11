@@ -238,6 +238,14 @@ async function osrmChunk(pts) {
   return result;
 }
 
+// A shape drawn as straight lines between the stops rather than along the roads
+let fakeRouted = 0, fakeKept = 0;
+function fakeShape(line) {
+  let L = 0, long = 0;
+  for (let i = 1; i < line.length; i++) { const d = haversine(line[i - 1], line[i]); L += d; if (d > 600) long += d; }
+  return L > 2000 && long > L * 0.5 && line.length / (L / 1000) < 3;
+}
+
 /** Road geometry through all stops, or null when routing looks wrong / fails. */
 async function routeByRoad(pts) {
   const CHUNK = 60;
@@ -469,6 +477,7 @@ async function processFeed(cfg, out) {
         wantedTrips.set(sc.trip, rid);
         if (k >= 30) return;
         r.shapes.push(sc.shape);
+        (r.shapeTrip || (r.shapeTrip = new Map())).set(sc.shape, sc.trip);
         wantedShapes.add(sc.shape);
       });
     }
@@ -589,7 +598,17 @@ async function processFeed(cfg, out) {
       const pts = shapePts.get(sid);
       if (!pts || pts.length < 2) continue;
       pts.sort((a, b) => a[0] - b[0]);
-      candidates.push(simplify(pts.map((p) => [p[1], p[2]]), tol));
+      let line = pts.map((p) => [p[1], p[2]]);
+      // Some operators publish shapes that are only straight lines from stop to stop (Cots Alsina around
+      // Cervera, for example): most of the length in segments over 600 m and few points per km. Those are
+      // routed by road through the stops of the trip, like lines without shapes.
+      if (r.category !== 'rail' && fakeShape(line)) {
+        const st = tripStops.get(r.shapeTrip?.get(sid));
+        const stopPts = st ? [...st].sort((a, b) => a[0] - b[0]).map(([, id]) => stops.get(id)).filter(Boolean).map((x) => [x.lon, x.lat]) : [];
+        const road = stopPts.length >= 2 ? await routeByRoad(stopPts) : null;
+        if (road) { line = road; r.routed = true; fakeRouted++; } else fakeKept++;
+      }
+      candidates.push(simplify(line, tol));
     }
     // Longest first; skip variants already covered by a kept shape (e.g. reverse direction).
     candidates.sort((a, b) => lineLength(b) - lineLength(a));
@@ -703,6 +722,8 @@ async function processFeed(cfg, out) {
         : { type: 'MultiLineString', coordinates: coords },
     });
   }
+  if (fakeRouted || fakeKept) log(`  stop-to-stop shapes routed by road: ${fakeRouted} (${fakeKept} left straight)`);
+  fakeRouted = 0; fakeKept = 0; // per feed
 }
 
 // The ATM feed sometimes carries the same bus line twice (Generalitat feed + operator feed).
