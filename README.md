@@ -78,7 +78,8 @@ Si les dades tenen més de 8 dies, el peu del visor ho indica ("dades de fa N di
   entre parades amb el servidor públic d'OSRM (1 petició/s). El resultat es desa a `data/cache/osrm-routes.json`
   i només es torna a demanar si canvien les parades.
   També els traçats oficials que només uneixen les parades amb rectes (més de la meitat de la longitud en trams
-  de més de 600 m i menys de 3 punts per km, com els de Cots Alsina a la Segarra): es tracen per carretera amb
+  de més de 600 m i menys de 4 punts per km, sense comptar punts repetits a menys de 25 m, com els de Cots Alsina
+  a la Segarra): es tracen per carretera amb
   les parades del viatge.
 - **Línies en projecte / construcció**: de les vies d'OpenStreetMap amb `railway=construction|proposed`
   (Overpass API, `scripts/planned.mjs`). Es desa a `data/raw/osm-planned.json`; `--refresh` les torna a baixar.

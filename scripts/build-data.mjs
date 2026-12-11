@@ -241,9 +241,12 @@ async function osrmChunk(pts) {
 // A shape drawn as straight lines between the stops rather than along the roads
 let fakeRouted = 0, fakeKept = 0;
 function fakeShape(line) {
+  // points closer than 25 m to the previous one do not count (some feeds repeat the point at every stop)
+  const pts = [line[0]];
+  for (const p of line) if (haversine(pts.at(-1), p) > 25) pts.push(p);
   let L = 0, long = 0;
-  for (let i = 1; i < line.length; i++) { const d = haversine(line[i - 1], line[i]); L += d; if (d > 600) long += d; }
-  return L > 2000 && long > L * 0.5 && line.length / (L / 1000) < 3;
+  for (let i = 1; i < pts.length; i++) { const d = haversine(pts[i - 1], pts[i]); L += d; if (d > 600) long += d; }
+  return L > 2000 && long > L * 0.5 && pts.length / (L / 1000) < 4;
 }
 
 /** Road geometry through all stops, or null when routing looks wrong / fails. */
